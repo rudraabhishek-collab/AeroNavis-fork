@@ -140,6 +140,8 @@ def read_trip_archive(
             raise ChecksumMismatchError(f"SHA-256 mismatch for stream '{stream_name}'")
 
         records: list[dict[str, Any]] = []
+        visited_epochs: set[str] = set()
+        current_epoch = None
         last_ts = -1
         for line in stream_path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
@@ -147,12 +149,19 @@ def read_trip_archive(
             rec = json.loads(line)
             if rec.get("schema_version") != SUPPORTED_SCHEMA_VERSION:
                 raise UnsupportedVersionError(f"Unsupported record schema_version in '{stream_name}'")
-            if rec.get("boot_epoch") not in boot_epochs:
+            epoch = rec.get("boot_epoch")
+            if not isinstance(epoch, str) or not epoch or epoch not in boot_epochs:
                 raise InvalidStreamRecordError(f"Unlisted boot_epoch in '{stream_name}'")
+            if epoch != current_epoch:
+                if epoch in visited_epochs:
+                    raise InvalidStreamRecordError("Interleaved boot epochs")
+                visited_epochs.add(epoch)
+                current_epoch = epoch
+                last_ts = -1
             if rec.get("units") not in ALLOWED_UNITS:
                 raise InvalidStreamRecordError(f"Invalid units in '{stream_name}'")
             ts = rec.get("measurement_time_ns")
-            if not isinstance(ts, int) or ts < last_ts:
+            if type(ts) is not int or ts < 0 or ts < last_ts:
                 raise InvalidStreamRecordError(f"Non-monotonic measurement_time_ns in '{stream_name}'")
             last_ts = ts
             records.append(rec)
