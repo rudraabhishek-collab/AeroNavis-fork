@@ -12,22 +12,31 @@ class ManifestTest {
         .parse(File("src/main/AndroidManifest.xml"))
 
     @Test
-    fun tripServiceIsPrivateAndDisabledUntilGuidanceIsImplemented() {
+    fun tripServiceIsPrivateAndAvailableForExplicitStart() {
         val services = manifest.getElementsByTagName("service")
         val trip = (0 until services.length)
             .map { services.item(it) as Element }
             .single { it.getAttribute("android:name") == ".TripService" }
 
         assertEquals("false", trip.getAttribute("android:exported"))
-        assertEquals("false", trip.getAttribute("android:enabled"))
+        assertFalse(trip.getAttribute("android:enabled") == "false")
         assertEquals("location", trip.getAttribute("android:foregroundServiceType"))
     }
 
     @Test
-    fun shellDoesNotDeclareBackgroundLocation() {
+    fun shellRequestsOnlyForegroundTrackingAndNotifications() {
         val permissions = manifest.getElementsByTagName("uses-permission")
         val names = (0 until permissions.length)
             .map { (permissions.item(it) as Element).getAttribute("android:name") }
-        assertFalse("android.permission.ACCESS_BACKGROUND_LOCATION" in names)
+        assertEquals(
+            setOf(
+                "android.permission.ACCESS_COARSE_LOCATION",
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE_LOCATION",
+                "android.permission.POST_NOTIFICATIONS",
+            ),
+            names.toSet(),
+        )
     }
 }
