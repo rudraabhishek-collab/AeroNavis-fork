@@ -14,8 +14,8 @@ This guide documents the automated code review, CI/CD, security, and branch prot
 ## 2. Six-Gate Pull Request Pipeline
 
 1. **Gate 1 — Basic Validation**: PR title/description (`pr-validation.yml`), YAML & Markdown link checks (`documentation-checks.yml`).
-2. **Gate 2 — Compilation & Build**: *Pending* (`android-ci.yml` & `python-ml-ci.yml` to be added in Phase 1).
-3. **Gate 3 — Automated Tests**: *Pending* (JUnit ES-EKF tests, pytest preprocessing/shape tests).
+2. **Gate 2 — Compilation & Build**: `android-ci.yml` builds the debug APK and runs lint for Android changes. Python CI remains pending.
+3. **Gate 3 — Automated Tests**: Android CI runs the app JVM tests. Estimator and preprocessing checks are planned.
 4. **Gate 4 — Security & Dependencies**: `actions/dependency-review-action` (`security-checks.yml`) + Dependabot.
 5. **Gate 5 — AI Code Review**: CodeRabbit automated review (advisory; never auto-approves).
 6. **Gate 6 — Human Review**: Required approval from `@sumittiwari1302` / `CODEOWNERS`.
@@ -33,6 +33,5 @@ This guide documents the automated code review, CI/CD, security, and branch prot
 
 ## 4. Activating Future Workflows (When Code Is Added)
 
-- **Android (`app/`)**: Add `.github/workflows/android-ci.yml` (`./gradlew testDebugUnitTest lintDebug`) and uncomment `gradle` in `.github/dependabot.yml`.
 - **Python/ML (`ml/`)**: Add `.github/workflows/python-ml-ci.yml` (using small synthetic fixtures only; never download Kaggle datasets or run full training in PRs) and uncomment `pip` in `.github/dependabot.yml`.
 - **CodeQL**: Add `github/codeql-action` for `java-kotlin` and `python` once source files exist.

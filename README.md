@@ -2,7 +2,7 @@
 
 **Offline-first, AI-assisted Android car navigation during GNSS/GPS degradation and unavailability.**
 
-> **Project Status:** Revision 2 — Planning & Specification Stage (Documentation Only). Application code, trained models, and field measurements await implementation and validation.
+> **Project status** — The [Android shell](android/README.md) launches to an offline empty state. Navigation, trained models and field accuracy remain unvalidated.
 
 ---
 
