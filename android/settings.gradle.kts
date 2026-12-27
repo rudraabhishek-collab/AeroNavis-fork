@@ -20,3 +20,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "AeroNavis"
 include(":app")
+include(":core:maps:renderer")

@@ -1,0 +1,11 @@
+center 68 ms elapsed 79504 KiB peak RSS
+west 128 ms elapsed 87152 KiB peak RSS
+east 199 ms elapsed 94160 KiB peak RSS
+asset://pilot-v1/fonts/Pilot/0-255.pbf
+asset://pilot-v1/fonts/Pilot/2304-2559.pbf
+asset://pilot-v1/marker@2x.json
+asset://pilot-v1/marker@2x.png
+asset://pilot-v1/tiles/14/11706/6831.pbf
+asset://pilot-v1/tiles/14/11706/6832.pbf
+asset://pilot-v1/tiles/14/11707/6831.pbf
+asset://pilot-v1/tiles/14/11707/6832.pbf
