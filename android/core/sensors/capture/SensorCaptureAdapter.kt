@@ -1,0 +1,133 @@
+package com.aeronavis.core.sensors.capture
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.GnssStatus
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Looper
+import android.os.SystemClock
+
+/**
+ * Trip-lifecycle-bound capture adapter for 100 Hz (10,000 us) IMU, GNSS fixes,
+ * and satellite health. Performs zero file I/O, resampling, or UI work in callbacks.
+ */
+class SensorCaptureAdapter(
+    private val context: Context,
+    queueCapacity: Int = 2048
+) : SensorEventListener, LocationListener {
+
+    companion object {
+        const val REQUESTED_INTERVAL_US = 10_000 // 100 Hz (no HIGH_SAMPLING_RATE_SENSORS needed)
+    }
+
+    val imuQueue = BoundedCaptureQueue<CapturedImuSample>(queueCapacity)
+    val gnssQueue = BoundedCaptureQueue<CapturedGnssFix>(256)
+    val healthQueue = BoundedCaptureQueue<CapturedSatelliteHealth>(256)
+
+    private var isStarted = false
+    private var gnssStatusCallback: GnssStatus.Callback? = null
+
+    @SuppressLint("MissingPermission")
+    fun start(looper: Looper = Looper.getMainLooper()) {
+        if (isStarted) return
+        isStarted = true
+
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+            sensorManager.registerListener(this, it, REQUESTED_INTERVAL_US)
+        }
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let {
+            sensorManager.registerListener(this, it, REQUESTED_INTERVAL_US)
+        }
+
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (locationManager != null && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, looper)
+            val cb = object : GnssStatus.Callback() {
+                override fun onSatelliteStatusChanged(status: GnssStatus) {
+                    val arrivalNs = SystemClock.elapsedRealtimeNanos()
+                    var used = 0
+                    var irnssObs = 0
+                    var irnssUsed = 0
+                    var cn0Sum = 0.0
+                    for (i in 0 until status.satelliteCount) {
+                        if (status.usedInFix(i)) used++
+                        cn0Sum += status.getCn0DbHz(i)
+                        if (status.getConstellationType(i) == GnssStatus.CONSTELLATION_IRNSS) {
+                            irnssObs++
+                            if (status.usedInFix(i)) irnssUsed++
+                        }
+                    }
+                    val meanCn0 = if (status.satelliteCount > 0) (cn0Sum / status.satelliteCount).toFloat() else null
+                    healthQueue.offer(
+                        CapturedSatelliteHealth(
+                            measurementTimeNs = arrivalNs,
+                            arrivalTimeNs = arrivalNs,
+                            totalCount = status.satelliteCount,
+                            usedInFixCount = used,
+                            irnssObservedCount = irnssObs,
+                            irnssUsedInFixCount = irnssUsed,
+                            meanCn0DbHz = meanCn0
+                        )
+                    )
+                }
+            }
+            gnssStatusCallback = cb
+            locationManager.registerGnssStatusCallback(cb, null)
+        }
+    }
+
+    fun stop() {
+        if (!isStarted) return
+        isStarted = false
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        sensorManager?.unregisterListener(this)
+
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        locationManager?.removeUpdates(this)
+        gnssStatusCallback?.let { locationManager?.unregisterGnssStatusCallback(it) }
+        gnssStatusCallback = null
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val arrivalNs = SystemClock.elapsedRealtimeNanos()
+        val source = when (event.sensor.type) {
+            Sensor.TYPE_ACCELEROMETER -> ImuSource.ACCEL
+            Sensor.TYPE_GYROSCOPE -> ImuSource.GYRO
+            else -> return
+        }
+        imuQueue.offer(
+            CapturedImuSample(
+                source = source,
+                measurementTimeNs = event.timestamp,
+                arrivalTimeNs = arrivalNs,
+                values = event.values.copyOf(),
+                accuracy = event.accuracy
+            )
+        )
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    override fun onLocationChanged(location: Location) {
+        val arrivalNs = SystemClock.elapsedRealtimeNanos()
+        gnssQueue.offer(
+            CapturedGnssFix(
+                measurementTimeNs = location.elapsedRealtimeNanos,
+                arrivalTimeNs = arrivalNs,
+                latitudeDeg = location.latitude,
+                longitudeDeg = location.longitude,
+                altitudeM = if (location.hasAltitude()) location.altitude else null,
+                accuracyM = if (location.hasAccuracy()) location.accuracy else null,
+                speedMps = if (location.hasSpeed()) location.speed else null,
+                bearingDeg = if (location.hasBearing()) location.bearing else null
+            )
+        )
+    }
+}
