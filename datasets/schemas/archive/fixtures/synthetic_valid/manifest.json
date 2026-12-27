@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0.0",
+  "drive_id": "drive-synthetic-001",
+  "grouping_id": {
+    "driver_group": "synthetic-driver-01",
+    "route_group": "synthetic-route-01",
+    "device_tier": "mid"
+  },
+  "boot_epochs": [
+    "550e8400-e29b-41d4-a716-446655440000"
+  ],
+  "calibration_ref": {
+    "mount_id": "mount-synthetic-01",
+    "yaw_resolved": true,
+    "stationary_bias_id": "bias-synthetic-01"
+  },
+  "consent_eligibility": {
+    "consent_granted": true,
+    "consent_ref_id": "consent-synthetic-001",
+    "consent_generation": 1,
+    "retention_expiry_utc": "2099-12-31T00:00:00Z"
+  },
+  "channel_inventory": {
+    "accel": {
+      "units": "m/s^2",
+      "frame": "VEHICLE_FLU",
+      "nominal_hz": 100
+    },
+    "gyro": {
+      "units": "rad/s",
+      "frame": "VEHICLE_FLU",
+      "nominal_hz": 100
+    },
+    "gnss": {
+      "units": "deg",
+      "frame": "WGS84",
+      "nominal_hz": 1
+    }
+  },
+  "streams": {
+    "accel": {
+      "filename": "accel.jsonl",
+      "sha256": "4559743b57f83ac57d464bc0e3ff17b5b0dd63ac0b69c0dfaf22fe1e6bbefc5d",
+      "record_count": 2
+    },
+    "gyro": {
+      "filename": "gyro.jsonl",
+      "sha256": "4fc65cd753c23a239a35b6dd6f5fd7db7f31955a27248cf0b0d962c0da778d40",
+      "record_count": 2
+    },
+    "gnss": {
+      "filename": "gnss.jsonl",
+      "sha256": "f254879515de4e8a7439860044e3238137d6c754d5ee6af2eab658e742df3d70",
+      "record_count": 1
+    }
+  }
+}

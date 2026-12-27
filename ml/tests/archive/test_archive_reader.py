@@ -1,0 +1,102 @@
+"""Tests for Issue #10 consented trip archive reader."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from ml.src.data.archive.reader import (
+    ChecksumMismatchError,
+    ConsentError,
+    DuplicateDriveIdError,
+    MissingStreamError,
+    PathTraversalError,
+    UnsupportedVersionError,
+    read_trip_archive,
+)
+
+FIXTURE_DIR = (
+    Path(__file__).resolve().parents[3]
+    / "datasets"
+    / "schemas"
+    / "archive"
+    / "fixtures"
+    / "synthetic_valid"
+)
+
+
+class TripArchiveReaderTests(unittest.TestCase):
+    def test_reads_valid_synthetic_archive(self) -> None:
+        seen: set[str] = set()
+        archive = read_trip_archive(FIXTURE_DIR, seen_drive_ids=seen)
+        self.assertEqual(archive.drive_id, "drive-synthetic-001")
+        self.assertEqual(archive.stream_names(), ["accel", "gyro", "gnss"])
+        self.assertEqual(len(archive.streams["accel"]), 2)
+        self.assertEqual(len(archive.streams["gyro"]), 2)
+        self.assertEqual(len(archive.streams["gnss"]), 1)
+        self.assertIn("drive-synthetic-001", seen)
+
+    def test_rejects_one_byte_corruption(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_dir = Path(tmp) / "drive"
+            shutil.copytree(FIXTURE_DIR, copy_dir)
+            accel_path = copy_dir / "accel.jsonl"
+            raw = accel_path.read_bytes()
+            # Flip one byte in the payload
+            corrupted = raw[:-2] + (b"9" if raw[-2:-1] != b"9" else b"8") + raw[-1:]
+            accel_path.write_bytes(corrupted)
+            with self.assertRaises(ChecksumMismatchError):
+                read_trip_archive(copy_dir)
+
+    def test_rejects_duplicate_drive_id(self) -> None:
+        seen = {"drive-synthetic-001"}
+        with self.assertRaises(DuplicateDriveIdError):
+            read_trip_archive(FIXTURE_DIR, seen_drive_ids=seen)
+
+    def test_rejects_missing_consent_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_dir = Path(tmp) / "drive"
+            shutil.copytree(FIXTURE_DIR, copy_dir)
+            manifest_path = copy_dir / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            del manifest["consent_eligibility"]["consent_ref_id"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaises(ConsentError):
+                read_trip_archive(copy_dir)
+
+    def test_rejects_unsupported_schema_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_dir = Path(tmp) / "drive"
+            shutil.copytree(FIXTURE_DIR, copy_dir)
+            manifest_path = copy_dir / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["schema_version"] = "2.0.0"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaises(UnsupportedVersionError):
+                read_trip_archive(copy_dir)
+
+    def test_rejects_missing_stream(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_dir = Path(tmp) / "drive"
+            shutil.copytree(FIXTURE_DIR, copy_dir)
+            (copy_dir / "gyro.jsonl").unlink()
+            with self.assertRaises(MissingStreamError):
+                read_trip_archive(copy_dir)
+
+    def test_rejects_path_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_dir = Path(tmp) / "drive"
+            shutil.copytree(FIXTURE_DIR, copy_dir)
+            manifest_path = copy_dir / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["streams"]["accel"]["filename"] = "../outside.jsonl"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaises(PathTraversalError):
+                read_trip_archive(copy_dir)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,1 @@
+{"schema_version": "1.0.0", "source": "GNSS", "boot_epoch": "550e8400-e29b-41d4-a716-446655440000", "sequence": 0, "measurement_time_ns": 1000000000, "arrival_time_ns": 1045000000, "units": "deg", "frame": "WGS84", "quality": "GOOD", "accuracy": 3.5, "values": [0.0, 0.0, 100.0]}
