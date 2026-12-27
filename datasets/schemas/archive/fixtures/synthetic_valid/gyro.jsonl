@@ -1,0 +1,2 @@
+{"schema_version": "1.0.0", "source": "GYRO", "boot_epoch": "550e8400-e29b-41d4-a716-446655440000", "sequence": 0, "measurement_time_ns": 1000000000, "arrival_time_ns": 1005000000, "units": "rad/s", "frame": "VEHICLE_FLU", "quality": "GOOD", "accuracy": 0.002, "values": [0.0, 0.0, 0.01]}
+{"schema_version": "1.0.0", "source": "GYRO", "boot_epoch": "550e8400-e29b-41d4-a716-446655440000", "sequence": 1, "measurement_time_ns": 1010000000, "arrival_time_ns": 1015000000, "units": "rad/s", "frame": "VEHICLE_FLU", "quality": "GOOD", "accuracy": 0.002, "values": [0.0, 0.0, 0.01]}
