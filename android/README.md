@@ -1,6 +1,6 @@
 # AeroNavis for Android
 
-The Compose shell opens to an empty offline region screen. It makes no location request and starts no service. The private location foreground service stays disabled until #11 implements explicit Start, permission checks and teardown under the [trip contract](../docs/contracts/trip/README.md). Region installation and routing are future work.
+The Compose shell opens without requesting location or starting a service. Debug builds include a sample preview for the [permission and trip service walkthrough](TRIP_SERVICE.md). It follows the [trip contract](../docs/contracts/trip/README.md). Region installation, routing and live guidance remain future work.
 
 ## Build from a clean checkout
 

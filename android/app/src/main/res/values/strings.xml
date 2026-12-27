@@ -2,4 +2,25 @@
   <string name="app_name">AeroNavis</string>
   <string name="no_region">No offline region installed</string>
   <string name="region_hint">Route planning needs a local map. Region downloads are unavailable in this build.</string>
+  <string name="preview">Preview sample trip</string>
+  <string name="sample">Sample route · A → B</string>
+  <string name="sample_note">Manual preview for testing only. No directions or routing are available.</string>
+  <string name="start">Start</string>
+  <string name="rationale">This test uses precise GPS during your trip, including while the screen is off. No coordinates are saved. You can keep the preview without sharing location.</string>
+  <string name="coarse">Approximate location is insufficient. Choose Precise and allow access while using the app.</string>
+  <string name="denied">Precise location is off. Allow access while using the app. If no prompt appears, open App settings and choose Permissions, then Location.</string>
+  <string name="disabled">Turn on device location. This test requires a GPS provider.</string>
+  <string name="allow_location">Request precise location</string>
+  <string name="app_settings">App settings</string>
+  <string name="location_settings">Location settings</string>
+  <string name="allow_notifications">Allow trip notifications</string>
+  <string name="no_notice">Trip notifications are off. Enable them for a Stop shortcut, or use Stop in the app.</string>
+  <string name="keep_preview">Keep manual preview</string>
+  <string name="confirm">Start GPS test</string>
+  <string name="starting">Starting GPS…</string>
+  <string name="tracking">GPS test running. Guidance is unavailable.</string>
+  <string name="callback_received">GPS update received. Accuracy has not been validated.</string>
+  <string name="stop">Stop</string>
+  <string name="trip_channel">Active trips</string>
+  <string name="interrupted">GPS test interrupted. Check precise location and device location, then tap Start again.</string>
 </resources>
