@@ -1,0 +1,5 @@
+<resources>
+  <string name="app_name">AeroNavis</string>
+  <string name="no_region">No offline region installed</string>
+  <string name="region_hint">Route planning needs a local map. Region downloads are unavailable in this build.</string>
+</resources>

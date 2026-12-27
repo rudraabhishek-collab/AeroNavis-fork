@@ -4,7 +4,7 @@
 
 Welcome to **AeroNavis** — an offline-first, AI-assisted Android car navigation project designed to improve positioning reliability when satellite (GNSS/GPS) signals degrade or become unavailable (for example, beneath flyovers or inside tunnels).
 
-AeroNavis is currently in its **planning and architecture stage (Revision 2 — documentation only)**. Application code, model training pipelines, and automated test suites are being prepared according to the specifications in [docs/DOCUMENTATION_INDEX.md](docs/DOCUMENTATION_INDEX.md).
+The [Android shell](android/README.md) is ready for development. The [project specifications](docs/DOCUMENTATION_INDEX.md) describe the planned navigation features and validation requirements.
 
 Why your contributions matter:
 - Reliable offline navigation and honest uncertainty reporting require careful engineering across mobile, sensor fusion, mapping, machine learning, and documentation.
@@ -74,17 +74,10 @@ See [docs/REPOSITORY_STRUCTURE.md](docs/REPOSITORY_STRUCTURE.md) for how module 
 
 ## 5. Development Environment Setup
 
-> **Note on Repository Status:** AeroNavis is currently a documentation-only repository. Source directories, build manifests (`build.gradle.kts`, `pyproject.toml`, etc.), and automated test suites have not been committed yet.
-
-> **MAINTAINER ACTION REQUIRED:** Once the initial codebases are committed, update each section below with verified tool versions, exact build/test commands, and any required configuration steps.
-
-### Prerequisites (Planned Stack)
+### Prerequisites
 
 - **Git** and a GitHub account.
-- **Android / Kotlin** *(pending initial Android project commit)*:
-  - Target minimum SDK proposed in [docs/PRD.md](docs/PRD.md): Android API 29.
-  - Planned stack: Kotlin, Jetpack Compose, Material 3, Coroutines, MVVM, Room, MapLibre Native.
-  - **Setup, build, and test commands:** *MAINTAINER ACTION REQUIRED — add exact `./gradlew` commands once the Android project is initialized.*
+- **Android / Kotlin** — Follow the [Android setup guide](android/README.md) for JDK 21 and SDK 36. From `android/`, run `./gradlew clean :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` before opening a PR.
 - **Python / AI/ML** *(pending initial ML workspace commit)*:
   - Planned stack: Python, PyTorch, LiteRT (CPU float & INT8 export/benchmarking).
   - **Setup, environment, and test commands:** *MAINTAINER ACTION REQUIRED — add Python version, dependency manifest (`pyproject.toml` / `requirements.txt`), and test/evaluation commands once committed.*
