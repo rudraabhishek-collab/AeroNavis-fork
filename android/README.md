@@ -24,7 +24,7 @@ On Windows use `gradlew.bat`. The first build downloads tools and dependencies. 
 
 The wrapper pins Gradle 9.1.0 and its distribution checksum. Android Gradle Plugin 9.0.0 supplies built-in Kotlin 2.2.10. The Compose compiler uses 2.2.10, with Compose BOM 2025.08.01 and Activity Compose 1.10.1. The app compiles and targets API 36 with Build Tools 36.0.0, JVM target 17 and a proposed device floor of API 29.
 
-Only `:app` is registered. Add modules in `settings.gradle.kts` when they have code. The Android shell owner coordinates registration, shared manifest changes and Android CI. The app will assemble features and core implementations. Features depend on core interfaces and shared UI. Core code must stay independent of features and the app.
+The trip shell is `:app`. The [offline renderer lab](core/maps/renderer/README.md) is a separate experiment with its own application ID and no dependency from the shell. Add modules in `settings.gradle.kts` when they have code. The Android shell owner coordinates registration, shared manifest changes and Android CI. The app will assemble features and core implementations. Features depend on core interfaces and shared UI. Core code must stay independent of features and the app.
 
 ## Planned responsibilities
 

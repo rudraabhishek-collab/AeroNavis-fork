@@ -1,0 +1,46 @@
+{
+  "version": 8,
+  "name": "Pilot · synthetic v1",
+  "sprite": "asset://pilot-v1/marker",
+  "glyphs": "asset://pilot-v1/fonts/{fontstack}/{range}.pbf",
+  "sources": {
+    "pilot": {
+      "type": "vector",
+      "tiles": ["asset://pilot-v1/tiles/{z}/{x}/{y}.pbf"],
+      "bounds": [77.222900390625, 28.60381440784132, 77.244873046875, 28.6231035545299],
+      "minzoom": 14, "maxzoom": 14,
+      "attribution": "AeroNavis · Synthetic map (MIT)"
+    }
+  },
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "#e5eaf0"}},
+    {
+      "id": "land", "type": "fill", "source": "pilot", "source-layer": "blocks",
+      "paint": {"fill-color": ["case", ["==", ["get", "shade"], 0], "#e4eaf0", "#edeae5"]}
+    },
+    {
+      "id": "greens", "type": "fill", "source": "pilot", "source-layer": "parks",
+      "paint": {"fill-color": "#b7dfc6"}
+    },
+    {
+      "id": "casing", "type": "line", "source": "pilot", "source-layer": "roads",
+      "paint": {"line-color": "#bdc9d0", "line-width": 11}
+    },
+    {
+      "id": "road", "type": "line", "source": "pilot", "source-layer": "roads",
+      "paint": {"line-color": "#ffffff", "line-width": 9}
+    },
+    {
+      "id": "markers", "type": "symbol", "source": "pilot", "source-layer": "places",
+      "layout": {"icon-image": "stop", "icon-allow-overlap": true}
+    },
+    {
+      "id": "places", "type": "symbol", "source": "pilot", "source-layer": "places",
+      "layout": {
+        "text-field": ["get", "name"], "text-font": ["Pilot"], "text-size": 20,
+        "text-offset": [0, 2.35], "text-allow-overlap": true
+      },
+      "paint": {"text-color": "#102b45", "text-halo-color": "#ffffff", "text-halo-width": 1}
+    }
+  ]
+}
