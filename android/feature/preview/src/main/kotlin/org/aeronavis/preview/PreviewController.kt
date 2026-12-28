@@ -199,8 +199,12 @@ class PreviewController(
                     isManualStart = true,
                     manifestDigest = sel.manifestDigest
                 )
+                pendingRoute?.cancel()
+                routeRequestSeq.incrementAndGet()
                 current.update {
                     it.copy(
+                        routePhase = PreviewPhase.EMPTY,
+                        route = null,
                         manualStart = endpoint,
                         errorTitle = null,
                         errorExplanation = null,
@@ -265,6 +269,8 @@ class PreviewController(
         routeRequestSeq.incrementAndGet()
         current.update {
             it.copy(
+                routePhase = PreviewPhase.EMPTY,
+                route = null,
                 destination = endpoint,
                 errorTitle = null,
                 errorExplanation = null,

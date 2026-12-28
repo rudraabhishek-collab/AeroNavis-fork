@@ -5,6 +5,15 @@ import android.Manifest.permission.ACCESS_FINE_LOCATION
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ensureActive
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,10 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
-import com.aeronavis.core.maps.router.GraphEdge
-import com.aeronavis.core.maps.router.LocalCarRouter
-import com.aeronavis.core.maps.router.RouteRequest
-import com.aeronavis.core.maps.router.RouteStatus
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,13 +39,9 @@ import org.aeronavis.maps.search.Point
 import org.aeronavis.preview.LocationRequirement
 import org.aeronavis.preview.PreviewAction
 import org.aeronavis.preview.PreviewController
-import org.aeronavis.preview.PreviewManeuver
 import org.aeronavis.preview.PreviewPhase
 import org.aeronavis.preview.PreviewScreen
 import org.aeronavis.preview.PreviewState
-import org.aeronavis.preview.RouteOutcome
-import org.aeronavis.preview.RoutePlanResponse
-import org.aeronavis.preview.RoutePlanner
 import org.aeronavis.regions.LocalMap
 import org.aeronavis.regions.PilotCatalog
 import org.aeronavis.storage.regions.RegionDatabase
@@ -63,7 +64,18 @@ class PreviewActivity : ComponentActivity() {
             ) { /* User may retry Start guidance after updating permission. */ }
 
             MaterialTheme {
-                PreviewScreen(state) { action ->
+                val trip by trips.state.collectAsState()
+                val journey = trip.journey
+                if (journey != null) {
+                    val live by journey.collectAsState()
+                    Column(Modifier.safeDrawingPadding().padding(24.dp)) {
+                        Text("Synthetic trip test · Do not use for driving")
+                        Text(live.stage.name)
+                        live.reason?.let { Text(it.name) }
+                        Text(state.credits)
+                        Button(onClick = { trips.stop(live.tripId) }) { Text("Stop") }
+                    }
+                } else PreviewScreen(state) { action ->
                     when (action) {
                         PreviewAction.Back -> finish()
                         PreviewAction.RequestPermission -> locationPermission.launch(
@@ -72,7 +84,9 @@ class PreviewActivity : ComponentActivity() {
                         PreviewAction.OpenLocationSettings -> startActivity(
                             Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                         )
-                        PreviewAction.StartGuidance -> model.requestStartGuidance(currentLocationRequirement())
+                        PreviewAction.StartGuidance -> model.requestStartGuidance(
+                            currentLocationRequirement(), state.route?.requestId
+                        ) { lifecycle.currentState == Lifecycle.State.RESUMED }
                         else -> model.handle(action)
                     }
                 }
@@ -97,6 +111,9 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
         )
     )
     private var controller: PreviewController? = null
+    private var repository: RegionRepository? = null
+    private var startJob: kotlinx.coroutines.Job? = null
+    private val releases = mutableListOf<CompletableDeferred<Unit>>()
 
     init {
         viewModelScope.launch {
@@ -105,7 +122,7 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
             var repo: RegionRepository? = null
             var lease: RegionLease? = null
             try {
-                val (openedRepo, pinnedLease) = withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
                     val r = RegionRepository.open(
                         root.resolve("catalog"),
                         staging,
@@ -113,12 +130,12 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
                         builder = { Room.databaseBuilder(app, RegionDatabase::class.java, it.toString()) },
                         checks = LocalMap.Companion::verify
                     )
-                    val regionId = PilotCatalog.offers.first().region
-                    r to r.pin(regionId)
+                    repo = r
+                    lease = r.pin(PilotCatalog.offers.first().region)
                 }
-                repo = openedRepo
-                lease = pinnedLease
-                if (lease == null) {
+                repository = repo
+                val pinnedLease = lease
+                if (pinnedLease == null) {
                     state.value = PreviewState(
                         routePhase = PreviewPhase.EMPTY,
                         errorTitle = "No offline region installed",
@@ -127,28 +144,35 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
 
-                val snapshot = lease.snapshot
-                val dir = snapshot.directory
-                val manifest = JsonParser.parseString(dir.resolve("manifest.json").readText()).asJsonObject
-                val rings = manifest["coverage_polygon"].asJsonArray.map { ring ->
-                    ring.asJsonArray.map { pair ->
-                        val arr = pair.asJsonArray
-                        Point(arr[0].asDouble, arr[1].asDouble)
+                val snapshot = pinnedLease.snapshot
+                val graph = withContext(Dispatchers.IO) { PilotGraph(snapshot) }
+                val (rings, credits, placeNodes) = withContext(Dispatchers.IO) {
+                    val dir = snapshot.directory
+                    val manifest = JsonParser.parseString(dir.resolve("manifest.json").readText()).asJsonObject
+                    val rings = manifest["coverage_polygon"].asJsonArray.map { ring ->
+                        ring.asJsonArray.map { pair ->
+                            val arr = pair.asJsonArray
+                            Point(arr[0].asDouble, arr[1].asDouble)
+                        }
                     }
+                    val credits = dir.resolve("ATTRIBUTION.txt").readText().trim()
+                    val placeNodes = readPlaceNodes(dir.resolve("search/names.json"))
+                    Triple(rings, credits, placeNodes)
                 }
-                val credits = dir.resolve("ATTRIBUTION.txt").readText().trim()
-                val placeNodes = readPlaceNodes(dir.resolve("search/names.json"))
-                val planner = buildLocalCarRouterPlanner(dir.resolve("routing/graph.json"))
-                val search = LocalSearch.open(lease, canDisplay = { true })
+                val search = LocalSearch.open(pinnedLease, canDisplay = { true }) { _, node -> graph.points[node] }
                 val ctrl = PreviewController(
                     scope = viewModelScope,
                     snapshot = snapshot,
                     search = search,
-                    planner = planner,
+                    planner = graph.planner,
+                    nodePoints = graph.points,
                     credits = credits,
                     coverageRings = rings,
                     placeNodes = placeNodes
                 )
+                // Explicitly labelled sample planning endpoints. Live routing never reads this start.
+                ctrl.selectManualStart(graph.points.getValue("B"), "Sample station", "B")
+                ctrl.dropDestinationPin(graph.points.getValue("A"), "Pragati Maidan", "A")
                 controller = ctrl
                 ctrl.state.collect { state.value = it }
             } catch (cancelled: CancellationException) {
@@ -161,8 +185,10 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
                 )
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
+                    startJob?.join()
                     controller?.close()
                     lease?.close()
+                    releases.forEach { it.await() }
                     repo?.close()
                 }
                 controller = null
@@ -183,44 +209,6 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
         return map
     }
 
-    private fun buildLocalCarRouterPlanner(graphPath: java.nio.file.Path): RoutePlanner {
-        if (!Files.isRegularFile(graphPath)) {
-            return RoutePlanner { req ->
-                RoutePlanResponse(req.requestId, req.regionVersion, RouteOutcome.DISCONNECTED)
-            }
-        }
-        val json = JsonParser.parseString(graphPath.readText()).asJsonObject
-        val nodes = json["nodes"].asJsonArray.map { it.asString }.toSet()
-        val edges = json["edges"].asJsonArray.map {
-            val e = it.asJsonObject
-            GraphEdge(e["from"].asString, e["to"].asString, e["distance_m"].asDouble)
-        }
-        val banned = json["banned_turns"]?.asJsonArray?.map {
-            val pair = it.asJsonArray
-            pair[0].asString to pair[1].asString
-        }?.toSet() ?: emptySet()
-        val router = LocalCarRouter(nodes, edges, banned)
-        return RoutePlanner { req ->
-            val result = router.submitRequest(
-                RouteRequest(req.tripId, req.requestId, req.regionVersion, req.startNode, req.endNode)
-            )
-            val outcome = when (result.status) {
-                RouteStatus.SUCCESS -> RouteOutcome.SUCCESS
-                RouteStatus.OUTSIDE_COVERAGE -> RouteOutcome.OUTSIDE_COVERAGE
-                RouteStatus.DISCONNECTED -> RouteOutcome.DISCONNECTED
-                RouteStatus.SUPERSEDED_CANCELLED -> RouteOutcome.SUPERSEDED_CANCELLED
-            }
-            RoutePlanResponse(
-                requestId = result.requestId,
-                regionVersion = result.regionVersion,
-                outcome = outcome,
-                totalDistanceM = result.totalDistanceM,
-                maneuvers = result.maneuvers.map { PreviewManeuver(it.instruction, it.distanceM, it.fromNode, it.toNode) },
-                geometryNodes = result.geometryNodes
-            )
-        }
-    }
-
     fun handle(action: PreviewAction) {
         val ctrl = controller ?: return
         when (action) {
@@ -233,7 +221,53 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun requestStartGuidance(access: LocationRequirement) {
-        controller?.requestStartGuidance(access)
+    fun requestStartGuidance(access: LocationRequirement, requestId: Long?, visible: () -> Boolean) {
+        val ctrl = controller ?: return
+        val repo = repository ?: return
+        val preview = ctrl.state.value
+        if (requestId == null || preview.routePhase != PreviewPhase.READY ||
+            access != LocationRequirement.READY_NO_LIVE_FIX) {
+            ctrl.requestStartGuidance(access)
+            return
+        }
+        if (startJob?.isActive == true || trips.state.value.id != null) return
+        startJob = viewModelScope.launch {
+            var pin: RegionLease? = null
+            var handedOff = false
+            try {
+                val graph = withContext(Dispatchers.IO) {
+                    val acquired = requireNotNull(repo.pin(preview.regionId))
+                    pin = acquired
+                    PilotGraph(acquired.snapshot)
+                }
+                ensureActive()
+                val acquired = requireNotNull(pin)
+                val done = CompletableDeferred<Unit>()
+                val plan = graph.plan(ctrl.state.value, requestId) {
+                    try { acquired.close() } finally { done.complete(Unit) }
+                } ?: error("Preview changed")
+                val id = trips.startGuidance(plan, visible(), Dispatchers.Main.immediate,
+                    SystemClock::elapsedRealtimeNanos, app::locationAccess) ?: return@launch
+                handedOff = true
+                releases.removeAll { it.isCompleted }
+                releases.add(done)
+                try {
+                    checkNotNull(app.startForegroundService(Intent(app, TripService::class.java).apply {
+                        action = TripService.START
+                        putExtra(TripService.EXTRA_ID, id)
+                    }))
+                } catch (failure: RuntimeException) {
+                    trips.stop(id, failed = true)
+                    throw failure
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                state.value = ctrl.state.value.copy(errorTitle = "Start unavailable",
+                    errorExplanation = "Check the installed map and preview the route again.")
+            } finally {
+                if (!handedOff) withContext(NonCancellable + Dispatchers.IO) { pin?.close() }
+            }
+        }
     }
 }

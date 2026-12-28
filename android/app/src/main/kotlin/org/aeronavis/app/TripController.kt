@@ -1,6 +1,11 @@
 package org.aeronavis.app
 
 import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.StateFlow
+import org.aeronavis.app.trip.coordinator.Journey
+import org.aeronavis.app.trip.coordinator.LivePlan
+import org.aeronavis.app.trip.coordinator.TripCoordinator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -12,6 +17,7 @@ internal data class TripState(
     val id: String? = null,
     val failed: Boolean = false,
     val receivedFix: Boolean = false,
+    val journey: StateFlow<Journey>? = null,
 )
 
 // Activity events, service commands and location callbacks all run on the main thread.
@@ -20,6 +26,33 @@ internal class TripController {
     private val mutable = MutableStateFlow(TripState())
     val state = mutable.asStateFlow()
     private var release: (() -> Unit)? = null
+
+    private var coordinator: TripCoordinator? = null
+
+    fun startGuidance(
+        plan: LivePlan, visible: Boolean, dispatcher: CoroutineDispatcher,
+        now: () -> Long, access: () -> Access
+    ): String? {
+        if (!visible || access() != Access.READY || state.value.phase != Phase.BROWSE) return null
+        val id = UUID.randomUUID().toString()
+        val live = TripCoordinator(id, plan, dispatcher, now, {
+            state.value.id == id && state.value.phase == Phase.ACTIVE && access() == Access.READY
+        })
+        coordinator = live
+        mutable.value = TripState(Phase.STARTING, id, journey = live.state)
+        return id
+    }
+
+    fun location(id: String, access: Access, time: Long, lat: Double, lon: Double, accuracy: Double) {
+        onFix(id, access)
+        if (state.value.id == id && state.value.phase == Phase.ACTIVE) {
+            coordinator?.location(time, lat, lon, accuracy)
+        }
+    }
+
+    fun tick(id: String) {
+        if (state.value.id == id) coordinator?.tick()
+    }
 
     fun preview() {
         if (state.value.phase == Phase.BROWSE) mutable.value = TripState(Phase.PREVIEW)
@@ -57,8 +90,10 @@ internal class TripController {
         if (state.value.id != id) return
         val cleanup = release
         release = null
-        mutable.value = if (failed) TripState(Phase.PREVIEW, failed = true) else TripState()
-        cleanup?.invoke()
+        val live = coordinator
+        coordinator = null
+        mutable.value = if (failed && live == null) TripState(Phase.PREVIEW, failed = true) else TripState(failed = failed)
+        if (live == null) cleanup?.invoke() else live.stop { cleanup?.invoke() }
     }
 }
 

@@ -40,8 +40,9 @@ class TripService : Service() {
             ?: return trips.stop(id, failed = true)
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                // #12 owns capture. The shell retains only whether a callback arrived.
-                trips.onFix(id, locationAccess())
+                trips.location(id, locationAccess(), location.elapsedRealtimeNanos,
+                    location.latitude, location.longitude,
+                    if (location.hasAccuracy()) location.accuracy.toDouble() else Double.NaN)
             }
 
             override fun onProviderDisabled(provider: String) {
@@ -55,7 +56,10 @@ class TripService : Service() {
         // Check even during a GPS outage, when no fix callbacks arrive.
         val watch = object : Runnable {
             override fun run() {
-                if (trips.checkAccess(id, locationAccess())) main.postDelayed(this, 1000L)
+                if (trips.checkAccess(id, locationAccess())) {
+                    trips.tick(id)
+                    main.postDelayed(this, 1000L)
+                }
             }
         }
         val cleanup = {

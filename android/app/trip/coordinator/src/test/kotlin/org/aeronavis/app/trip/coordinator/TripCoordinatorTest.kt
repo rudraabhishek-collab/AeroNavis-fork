@@ -1,0 +1,272 @@
+package org.aeronavis.app.trip.coordinator
+
+import androidx.room.Room
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import org.aeronavis.app.*
+import org.aeronavis.maps.search.LocalSearch
+import org.aeronavis.preview.*
+import org.aeronavis.regions.LocalMap
+import org.aeronavis.regions.PilotCatalog
+import org.aeronavis.regions.RegionManager
+import org.aeronavis.storage.regions.*
+import org.aeronavis.storage.transfer.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.rules.TemporaryFolder
+import kotlin.coroutines.ContinuationInterceptor
+
+class TripCoordinatorTest {
+    @get:Rule val temp = TemporaryFolder()
+    private var clock = 10_000_000_000L
+    private val released = CompletableDeferred<Unit>()
+    private lateinit var restart: suspend () -> LivePlan
+    private val restartedRelease = CompletableDeferred<Unit>()
+    private lateinit var graph: PilotGraph
+    private lateinit var control: CoroutineDispatcher
+
+    private fun journey(test: suspend (LivePlan) -> Unit) = runBlocking {
+        control = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val root = temp.root.toPath().toRealPath()
+        val staging = root.resolve("transfer")
+        val repo = RegionRepository.open(root.resolve("catalog"), staging, PilotCatalog.verifier,
+            builder = { Room.databaseBuilder<RegionDatabase>(it.toString()) }, checks = LocalMap.Companion::verify)
+        val manager = RegionManager(repo, RegionTransfer(staging, PilotCatalog.verifier), staging, PilotCatalog.offers)
+        try {
+            manager.refresh()
+            manager.start(ArchiveSource.local { requireNotNull(javaClass.getResourceAsStream("/pilot-1.zip")) })
+            manager.close()
+            val region = PilotCatalog.offers.first().region
+            val pin = requireNotNull(repo.pin(region))
+            graph = PilotGraph(pin.snapshot)
+            val search = LocalSearch.open(pin, { true }) { _, node -> graph.points[node] }
+            val preview = PreviewController(this, pin.snapshot, search, graph.planner, "Synthetic pilot",
+                nodePoints = graph.points)
+            try {
+                assertTrue(preview.selectManualStart(graph.points.getValue("B"), "Station", "B"))
+                preview.dropDestinationPin(graph.points.getValue("A"), "Sample", "A")
+                val request = requireNotNull(preview.requestRoutePreview())
+                val ready = withTimeout(5000) { preview.state.first { it.routePhase == PreviewPhase.READY } }
+                assertEquals("B", ready.route!!.geometryNodes.first())
+                val lease = requireNotNull(repo.pin(region))
+                val live = PilotGraph(lease.snapshot)
+                assertNull(live.plan(ready, request + 1) {})
+                assertNull(live.plan(ready.copy(manifestDigest = "other"), request) {})
+                val plan = requireNotNull(live.plan(ready, request) {
+                    lease.close()
+                    released.complete(Unit)
+                })
+                preview.dropDestinationPin(graph.points.getValue("C"), "Market", "C")
+                assertNull(live.plan(preview.state.value, request) {})
+                restart = {
+                    preview.dropDestinationPin(graph.points.getValue("A"), "Sample", "A")
+                    val next = requireNotNull(preview.requestRoutePreview())
+                    val valid = preview.state.first { it.routePhase == PreviewPhase.READY }
+                    val newPin = requireNotNull(repo.pin(region))
+                    requireNotNull(PilotGraph(newPin.snapshot).plan(valid, next) {
+                        newPin.close()
+                        restartedRelease.complete(Unit)
+                    })
+                }
+                withTimeout(10000) {
+                    test(plan)
+                    released.await()
+                }
+            } finally {
+                preview.close()
+                pin.close()
+            }
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test fun previewWrongTurnRecoveryStopAndRestart() = journey { plan ->
+        val trips = TripController()
+        val requests = mutableListOf<Ticket>()
+        val gate = CompletableDeferred<Unit>()
+        val routing = CompletableDeferred<Unit>()
+        val held = plan.copy(calculate = {
+            requests.add(it)
+            if (requests.size == 2) {
+                routing.complete(Unit)
+                gate.await()
+            }
+            plan.calculate(it)
+        })
+        fun start(access: Access) = trips.startGuidance(held, true, control, { clock }) { access }
+        assertNull(start(Access.APPROXIMATE))
+        val id = requireNotNull(start(Access.READY))
+        var detached = false
+        assertTrue(trips.attach(id) { detached = true })
+        assertFalse(trips.attach(id) { fail() })
+        val state = requireNotNull(trips.state.value.journey)
+        fun fix(node: String, step: Long = 1_000_000_000L) {
+            val pt = graph.points.getValue(node)
+            clock += step
+            trips.location(id, Access.READY, clock, pt.latitude, pt.longitude, 4.0)
+        }
+        assertEquals(Stage.ACQUIRING, state.value.stage)
+        repeat(3) { fix("C") }
+        assertEquals(Stage.ROUTING, state.value.stage)
+        val active = state.first { it.stage == Stage.GUIDING }
+        assertEquals(listOf("C", "A"), active.route!!.geometryNodes)
+        assertNotNull(active.instruction)
+        fix("D")
+        assertNull(state.value.instruction)
+        fix("D", 0)
+        fix("D")
+        assertEquals(Stage.PAUSED, state.value.stage)
+        fix("D")
+        assertEquals(Stage.REROUTING, state.value.stage)
+        routing.await()
+        val recreated = requireNotNull(trips.state.value.journey)
+        assertSame(state, recreated)
+        assertEquals(Stage.REROUTING, recreated.first().stage)
+        fix("D")
+        gate.complete(Unit)
+        val rerouted = recreated.first { it.stage == Stage.GUIDING }
+        assertEquals(listOf("D", "C", "A"), rerouted.route!!.geometryNodes)
+        assertEquals(listOf(plan.previewId + 1, plan.previewId + 2), requests.map { it.request.requestId })
+        assertEquals(listOf(Purpose.LIVE_START, Purpose.REROUTE), requests.map { it.purpose })
+        clock += 3_000_000_000L
+        trips.tick(id)
+        assertEquals(Pause.POSITION, state.value.reason)
+        repeat(2) { fix("C") }
+        assertNull(state.value.instruction)
+        fix("C")
+        assertEquals(Stage.GUIDING, state.value.stage)
+        fix("A")
+        assertEquals(Stage.ARRIVED, state.value.stage)
+        trips.stop(id)
+        assertTrue(detached)
+        assertEquals(Stage.STOPPED, state.value.stage)
+        assertNull(state.value.route)
+        released.await()
+        val fresh = TripController()
+        assertNull(fresh.state.value.journey)
+        assertFalse(fresh.attach(id) { fail() })
+        val next = requireNotNull(fresh.startGuidance(restart(), true, control, { clock }) { Access.READY })
+        assertNotEquals(id, next)
+        assertTrue(fresh.attach(next) {})
+        fresh.location(id, Access.READY, clock, 0.0, 0.0, 1.0)
+        assertEquals(Stage.ACQUIRING, fresh.state.value.journey!!.value.stage)
+        val pt = graph.points.getValue("C")
+        repeat(3) {
+            clock += 1_000_000_000L
+            fresh.location(next, Access.READY, clock, pt.latitude, pt.longitude, 4.0)
+        }
+        fresh.state.value.journey!!.first { it.stage == Stage.GUIDING }
+        fresh.checkAccess(next, Access.DENIED)
+        restartedRelease.await()
+        assertNull(fresh.state.value.id)
+    }
+    private fun TripCoordinator.observe(node: String, count: Int = 3) {
+        val point = graph.points.getValue(node)
+        repeat(count) {
+            clock += 1_000_000_000L
+            location(clock, point.latitude, point.longitude, 4.0)
+        }
+    }
+
+    @Test fun staleRepliesAndNonCooperativeWorkerCannotReviveTrip() = journey { plan ->
+        val started = CompletableDeferred<Ticket>()
+        val finish = CompletableDeferred<Unit>()
+        val exited = CompletableDeferred<Unit>()
+        val held = plan.copy(calculate = { ticket ->
+            withContext(NonCancellable) {
+                started.complete(ticket)
+                finish.await()
+                plan.calculate(ticket).also { exited.complete(Unit) }
+            }
+        })
+        val owner = TripCoordinator("trip", held, control, { clock }, { true })
+        owner.observe("C")
+        val ticket = started.await()
+        val good = plan.calculate(ticket)
+        val waiting = owner.state.value
+        owner.complete(ticket, good.copy(pack = plan.pack.copy(digest = "other")))
+        owner.complete(ticket, good.copy(route = good.route.copy(regionVersion = "other")))
+        owner.complete(ticket, good.copy(route = good.route.copy(requestId = 0)))
+        owner.complete(ticket, good.copy(route = good.route.copy(tripId = "old")))
+        assertEquals(waiting, owner.state.value)
+        var detached = false
+        owner.stop { detached = true }
+        assertTrue(detached)
+        owner.complete(ticket, good)
+        assertFalse(released.isCompleted)
+        finish.complete(Unit)
+        released.await()
+        assertTrue(exited.isCompleted)
+        assertEquals(Stage.STOPPED, owner.state.value.stage)
+        assertNull(owner.state.value.route)
+    }
+
+    @Test fun supersededRerouteCancelsBeforeNewGuidance() = journey { plan ->
+        val started = CompletableDeferred<Ticket>()
+        val cancelled = CompletableDeferred<Unit>()
+        val held = plan.copy(calculate = { ticket ->
+            if (ticket.request.startNode == "D") {
+                started.complete(ticket)
+                try { awaitCancellation() } finally { cancelled.complete(Unit) }
+            }
+            plan.calculate(ticket)
+        })
+        val owner = TripCoordinator("trip", held, control, { clock }, { true })
+        owner.observe("C")
+        val original = owner.state.first { it.stage == Stage.GUIDING }
+        owner.observe("D")
+        val stale = started.await()
+        owner.observe("C", 1)
+        cancelled.await()
+        assertNull(owner.state.value.pending)
+        owner.complete(stale, plan.calculate(stale))
+        assertNull(owner.state.value.instruction)
+        owner.observe("C", 2)
+        assertEquals(original.route, owner.state.value.route)
+        assertEquals(Stage.GUIDING, owner.state.value.stage)
+        owner.stop {}
+    }
+
+    @Test fun unreliablePoseLostPackAndFailedRerouteWithholdInstructions() = journey { plan ->
+        var available = true
+        val guarded = plan.copy(healthy = { available }, calculate = { ticket ->
+            if (ticket.request.startNode == "D") error("no route")
+            plan.calculate(ticket)
+        })
+        val owner = TripCoordinator("trip", guarded, control, { clock }, { true })
+        val pt = graph.points.getValue("C")
+        owner.location(clock - 1, pt.latitude, pt.longitude, 4.0)
+        assertEquals(Pause.POSITION, owner.state.value.reason)
+        owner.location(clock, pt.latitude, pt.longitude, 90.0)
+        assertEquals(Pause.POSITION, owner.state.value.reason)
+        owner.location(clock, 0.0, 0.0, 4.0)
+        assertEquals(Pause.AMBIGUOUS, owner.state.value.reason)
+        owner.observe("C")
+        owner.state.first { it.stage == Stage.GUIDING }
+        owner.observe("D")
+        val failed = owner.state.first { it.reason == Pause.NO_ROUTE }
+        assertNull(failed.instruction)
+        assertNull(failed.route)
+        owner.observe("D")
+        assertEquals(Pause.NO_ROUTE, owner.state.value.reason)
+        available = false
+        owner.tick()
+        assertEquals(Pause.REGION, owner.state.value.reason)
+        owner.stop {}
+    }
+    @Test fun expiredOriginCannotBeRescuedByNewerFix() = journey { plan ->
+        val started = CompletableDeferred<Ticket>()
+        val owner = TripCoordinator("trip", plan.copy(calculate = { ticket ->
+            started.complete(ticket)
+            awaitCancellation()
+        }), control, { clock }, { true })
+        owner.observe("C")
+        val old = started.await()
+        owner.observe("C")
+        owner.complete(old, plan.calculate(old))
+        assertEquals(Pause.POSITION, owner.state.value.reason)
+        assertNull(owner.state.value.route)
+        owner.stop {}
+    }
+}

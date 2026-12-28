@@ -7,8 +7,11 @@ package com.aeronavis.core.navigation.guidance
 class GuidancePolicyEngine(
     private val minRerouteReliableFixes: Int = 3
 ) {
+    fun permitsReroute(fixReliable: Boolean, offRouteReliableFixCount: Int) =
+        fixReliable && offRouteReliableFixCount >= minRerouteReliableFixes
+
     fun evaluate(input: GuidancePolicyInput): GuidanceDecision {
-        val suppressReroute = !(input.fixReliable && input.offRouteReliableFixCount >= minRerouteReliableFixes)
+        val suppressReroute = !permitsReroute(input.fixReliable, input.offRouteReliableFixCount)
 
         if (!input.sensorTimingValid) {
             return GuidanceDecision(GuidanceMode.PAUSED, GuidanceReasonCode.SENSOR_TIMING_INVALID, true, null)
