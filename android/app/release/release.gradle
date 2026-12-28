@@ -1,0 +1,20 @@
+// Opt in for host verification only. Keep the app and its task graph unchanged.
+gradle.beforeProject { p ->
+    if (p.path != ':trip-coordinator-tests') return
+    p.afterEvaluate {
+        p.kotlin.sourceSets.test.kotlin.srcDirs('../../release/src', '../../../core/navigation/src/test/kotlin')
+        p.kotlin.sourceSets.test.kotlin.include('com/aeronavis/app/trip/assistance/**')
+        p.tasks.register('releaseJourney', Exec) {
+            dependsOn p.tasks.testClasses
+            doFirst {
+                commandLine '/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)(deny network*)',
+                    System.getProperty('java.home') + '/bin/java', '-Deligibility=' + p.rootProject.file('../docs/validation/qualification/eligibility_table.json'),
+                    '-cp', p.sourceSets.test.runtimeClasspath.asPath,
+                    'org.junit.runner.JUnitCore', 'org.aeronavis.app.trip.coordinator.TripCoordinatorTest',
+                    'com.aeronavis.app.trip.assistance.PerDeviceAssistancePolicyTest',
+                    'com.aeronavis.core.navigation.limits.GuidanceLimitsTest',
+                    'com.aeronavis.core.navigation.limits.ReleaseLimitsTest'
+            }
+        }
+    }
+}

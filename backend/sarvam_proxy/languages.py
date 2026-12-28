@@ -1,6 +1,12 @@
-"""Centralized verified language configuration for Sarvam AI (Saaras + Mayura + Bulbul)."""
+"""Canonical language and voice settings for the AeroNavis REST proxy."""
 
 from dataclasses import dataclass
+
+SAARAS_MODEL = "saaras:v4"
+MAYURA_MODEL = "mayura:v1"
+BULBUL_MODEL = "bulbul:v4-flash"
+BULBUL_SPEAKER = "shubh_enhi_ads"
+WAV_RATE_HZ = 16000
 
 
 @dataclass(frozen=True)
@@ -10,19 +16,23 @@ class SupportedLanguage:
     saaras_code: str
     mayura_code: str
     bulbul_code: str
-    default_speaker: str
+    default_speaker: str = BULBUL_SPEAKER
 
 
-SUPPORTED_LANGUAGES: dict[str, SupportedLanguage] = {
-    "en-IN": SupportedLanguage("en-IN", "English (India)", "en-IN", "en-IN", "en-IN", "shubh"),
-    "hi-IN": SupportedLanguage("hi-IN", "Hindi", "hi-IN", "hi-IN", "hi-IN", "shubh"),
-    "bn-IN": SupportedLanguage("bn-IN", "Bengali", "bn-IN", "bn-IN", "bn-IN", "shubh"),
-    "gu-IN": SupportedLanguage("gu-IN", "Gujarati", "gu-IN", "gu-IN", "gu-IN", "shubh"),
-    "kn-IN": SupportedLanguage("kn-IN", "Kannada", "kn-IN", "kn-IN", "kn-IN", "shubh"),
-    "ml-IN": SupportedLanguage("ml-IN", "Malayalam", "ml-IN", "ml-IN", "ml-IN", "shubh"),
-    "mr-IN": SupportedLanguage("mr-IN", "Marathi", "mr-IN", "mr-IN", "mr-IN", "shubh"),
-    "od-IN": SupportedLanguage("od-IN", "Odia", "od-IN", "od-IN", "or-IN", "shubh"),
-    "pa-IN": SupportedLanguage("pa-IN", "Punjabi", "pa-IN", "pa-IN", "pa-IN", "shubh"),
-    "ta-IN": SupportedLanguage("ta-IN", "Tamil", "ta-IN", "ta-IN", "ta-IN", "shubh"),
-    "te-IN": SupportedLanguage("te-IN", "Telugu", "te-IN", "te-IN", "te-IN", "shubh"),
+# All three REST endpoints use od-IN. Realtime speech recognition uses or-IN.
+SUPPORTED_LANGUAGES = {
+    code: SupportedLanguage(code, name, code, code, code)
+    for code, name in (
+        ("en-IN", "English (India)"),
+        ("hi-IN", "Hindi"),
+        ("bn-IN", "Bengali"),
+        ("gu-IN", "Gujarati"),
+        ("kn-IN", "Kannada"),
+        ("ml-IN", "Malayalam"),
+        ("mr-IN", "Marathi"),
+        ("od-IN", "Odia"),
+        ("pa-IN", "Punjabi"),
+        ("ta-IN", "Tamil"),
+        ("te-IN", "Telugu"),
+    )
 }

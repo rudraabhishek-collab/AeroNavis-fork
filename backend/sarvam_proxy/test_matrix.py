@@ -1,0 +1,126 @@
+"""Exercise every proxy endpoint with a network-free provider fixture."""
+
+import base64
+import io
+import json
+import re
+import shutil
+import unittest
+import wave
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+
+from . import app as proxy
+from .languages import SUPPORTED_LANGUAGES
+from .verify_matrix import FORMATS, ProbeFailure, decode_wav, encode, probe, transcribe
+
+CODES = "en-IN hi-IN bn-IN gu-IN kn-IN ml-IN mr-IN od-IN pa-IN ta-IN te-IN".split()
+
+
+def fixture_wav(rate=16000, silent=False):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setparams((1, 2, rate, 0, "NONE", ""))
+        wav.writeframes((b"\0\0" if silent else b"\x01\x02") * rate)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+class MatrixTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.calls = []
+        self.code = "en-IN"
+        self.clip = fixture_wav()
+        self.mime = "audio/wav"
+        self.speaker = "shubh_enhi_ads"
+
+        def fake(request):
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(request.headers["api-subscription-key"], "fixture")
+            self.calls.append(request.url.path)
+            code = self.code
+            if request.url.path == "/translate":
+                payload = json.loads(request.content)
+                self.assertEqual(payload["source_language_code"], "hi-IN" if code == "en-IN" else "en-IN")
+                self.assertEqual(payload["target_language_code"], code)
+                self.assertEqual(payload["model"], "mayura:v1")
+                return httpx.Response(200, json={"translated_text": "fixture phrase"})
+            if request.url.path == "/text-to-speech":
+                self.assertEqual(json.loads(request.content), {
+                    "text": "fixture phrase", "language_code": code, "model": "bulbul:v4-flash",
+                    "speaker": self.speaker, "speech_sample_rate": 16000, "output_audio_codec": "wav",
+                })
+                return httpx.Response(200, json={"audios": [self.clip]})
+            self.assertEqual(request.url.path, "/speech-to-text")
+            for field, value in (("language_code", code), ("model", "saaras:v4")):
+                self.assertIn(f'name="{field}"\r\n\r\n{value}\r\n'.encode(), request.content)
+            self.assertIn(f"Content-Type: {self.mime}\r\n".encode(), request.content)
+            self.assertIn(self.audio, request.content)
+            return httpx.Response(200, json={"language_code": code, "transcript": "Fixture phrase."})
+
+        self.audio = base64.b64decode(self.clip)
+        self.enterContext(patch.object(proxy, "_get_api_key", return_value="fixture"))
+        self.enterContext(patch.object(proxy, "_upstream_client",
+                                       lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake))))
+        self.client = await self.enterAsyncContext(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=proxy.app), base_url="https://local.invalid"
+        ))
+
+    async def test_catalog_matches_both_android_enums(self):
+        self.assertEqual(set(CODES), set(SUPPORTED_LANGUAGES))
+        catalog = (await self.client.get("/api/v1/voice/languages")).json()["languages"]
+        self.assertEqual(len(catalog), 11)
+        self.assertEqual({entry["default_speaker"] for entry in catalog}, {self.speaker})
+        root = Path(__file__).resolve().parents[2] / "android"
+        for path in ("core/voice/src/main/kotlin/com/aeronavis/core/voice/VoiceModels.kt",
+                     "feature/voice-search/src/main/kotlin/org/aeronavis/voicesearch/VoiceSearchModels.kt"):
+            entries = re.findall(r'[A-Z]+_IN\("([a-z]+-IN)", "([^"]+)"\)', (root / path).read_text())
+            self.assertCountEqual(entries, [(row["code"], row["name"]) for row in catalog])
+
+    async def test_all_language_round_trips(self):
+        for code in CODES:
+            with self.subTest(code=code):
+                self.code = code
+                audio, _, score = await probe(self.client, code)
+                self.assertEqual(audio, self.audio)
+                self.assertEqual(score, 1.0)
+        self.assertEqual(self.calls, ["/translate", "/text-to-speech", "/speech-to-text"] * 11)
+
+    async def test_speaker_override_and_legacy_name(self):
+        for requested, expected in (("shubh", "shubh_enhi_ads"), ("simran_en_customer", "simran_en_customer")):
+            self.speaker = expected
+            response = await self.client.post("/api/v1/voice/synthesize", json={
+                "text": "fixture phrase", "target_language_code": self.code, "speaker": requested,
+            })
+            self.assertEqual(response.json()["speaker"], expected)
+
+    async def test_invalid_inputs_do_not_reach_upstream(self):
+        for path, data in [
+            ("translate", {"text": "sample", "source_language_code": "zz-IN", "target_language_code": "en-IN"}),
+            ("synthesize", {"text": "sample", "target_language_code": "or-IN"}),
+        ]:
+            response = await self.client.post("/api/v1/voice/" + path, json=data)
+            self.assertEqual(response.status_code, 400)
+        for mime, data, status in [("audio/wav", b"", 400), ("text/plain", b"sample", 415),
+                                   ("audio/wav", b"x" * (proxy.MAX_AUDIO_BYTES + 1), 413)]:
+            response = await self.client.post("/api/v1/voice/transcribe", files={"file": ("clip", data, mime)})
+            self.assertEqual(response.status_code, status)
+        self.assertFalse(self.calls)
+
+    def test_invalid_audio_fails_verification(self):
+        for value in [[], ["!"], [fixture_wav(8000)], [fixture_wav(silent=True)], [self.clip[:-12]]]:
+            with self.assertRaises((ProbeFailure, ValueError, wave.Error)):
+                decode_wav(value)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required for alternate audio encodings")
+    async def test_all_upload_formats(self):
+        self.assertEqual(set(FORMATS) | {"audio/wav"}, proxy.ALLOWED_AUDIO_TYPES)
+        for mime, (ext, codec) in FORMATS.items():
+            with self.subTest(mime=mime):
+                self.mime = mime
+                self.audio = encode(base64.b64decode(self.clip), ext, codec)
+                self.assertTrue(self.audio.startswith({
+                    "wav": b"RIFF", "mp3": b"ID3", "ogg": b"OggS", "webm": b"\x1aE\xdf\xa3",
+                }[ext]))
+                await transcribe(self.client, self.code, self.audio, "fixture phrase", mime, ext)
