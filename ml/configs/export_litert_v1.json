@@ -1,0 +1,102 @@
+{
+  "export_config_version": "1.0.0",
+  "model_id": "tcn_speed_change_v1",
+  "model_version": "0.1.0-synthetic",
+  "model_config_path": "ml/configs/tcn_speed_change_v1.json",
+  "schema_version": "1.0.0",
+  "preprocessing_version": "1.0.0",
+  "uncertainty_type": "std_mps",
+  "input_domain": "normalized_vehicle_flu_100hz",
+  "channels": [
+    "accel_x_mps2",
+    "accel_y_mps2",
+    "accel_z_mps2",
+    "gyro_x_rads",
+    "gyro_y_rads",
+    "gyro_z_rads"
+  ],
+  "input_shape": [1, 200, 6],
+  "output_shape": [1, 2],
+  "output_names": [
+    "delta_v_forward_mps",
+    "sigma_mps"
+  ],
+  "physical_bounds": {
+    "delta_v_forward_mps": [-30.0, 30.0],
+    "sigma_mps": [0.01, 20.0]
+  },
+  "allowed_dtypes": ["float32", "int8"],
+  "allowed_runtimes": ["litert_cpu_float32", "litert_cpu_int8"],
+  "calibration_policy": {
+    "allowed_splits": ["train"],
+    "forbidden_splits": ["calibration", "sealed_test"],
+    "representative_window_count": 64,
+    "seed": 42
+  },
+  "validation_policy": {
+    "allowed_splits": ["calibration"],
+    "forbidden_splits": ["sealed_test"],
+    "anchor_speed_mps": 12.0,
+    "window_duration_s": 2.0
+  },
+  "allowed_builtin_operators": [
+    "ADD",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "EXP",
+    "EXPAND_DIMS",
+    "FULLY_CONNECTED",
+    "LOG",
+    "LOGISTIC",
+    "MAXIMUM",
+    "MUL",
+    "PAD",
+    "QUANTIZE",
+    "DEQUANTIZE",
+    "RELU",
+    "RESHAPE",
+    "SLICE",
+    "SOFTPLUS",
+    "STRIDED_SLICE",
+    "SUB",
+    "SQUEEZE",
+    "TRANSPOSE",
+    "CONCATENATION",
+    "PACK",
+    "UNPACK",
+    "MEAN",
+    "MINIMUM",
+    "ABS",
+    "SELECT",
+    "SELECT_V2",
+    "GREATER",
+    "GREATER_EQUAL",
+    "LESS",
+    "NEG",
+    "DIV",
+    "RSQRT",
+    "SUM"
+  ],
+  "predeclared_tolerances": {
+    "float32_vs_source": {
+      "delta_v_max_abs_mps": 0.001,
+      "delta_v_rmse_mps": 0.0005,
+      "sigma_max_abs_mps": 0.001,
+      "sigma_rmse_mps": 0.0005,
+      "trajectory_drift_max_m": 0.05,
+      "max_input_saturation_rate": 0.0,
+      "max_output_saturation_rate": 0.0
+    },
+    "int8_vs_source": {
+      "delta_v_max_abs_mps": 0.25,
+      "delta_v_rmse_mps": 0.1,
+      "sigma_max_abs_mps": 0.15,
+      "sigma_rmse_mps": 0.05,
+      "trajectory_drift_max_m": 2.0,
+      "max_input_saturation_rate": 0.01,
+      "max_output_saturation_rate": 0.0
+    }
+  },
+  "expected_source_checkpoint_sha256_issue_39": "18a619f1dd57199898db872a4edc480ecd7381a4ca8be7303f6f6b7a7a19ec0b",
+  "real_drive_status": "PENDING_PILOT_COLLECTION"
+}
