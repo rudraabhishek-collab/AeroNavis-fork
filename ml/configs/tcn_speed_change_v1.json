@@ -1,0 +1,13 @@
+{
+  "experiment_id": "tcn_speed_change_v1",
+  "schema_version": "1.0.0",
+  "preprocessing_version": "1.0.0",
+  "seed": 42,
+  "input_shape": [1, 200, 6],
+  "channels": [16, 16, 16, 16],
+  "kernel_size": 3,
+  "dilations": [1, 2, 4, 8],
+  "sigma_floor_mps": 0.01,
+  "learning_rate": 0.001,
+  "split_policy": "train_and_calibration_only_exclude_sealed_test"
+}
