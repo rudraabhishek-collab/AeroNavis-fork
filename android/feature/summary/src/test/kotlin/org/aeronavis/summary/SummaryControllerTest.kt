@@ -1,0 +1,216 @@
+package org.aeronavis.summary
+
+import org.aeronavis.storage.history.HistoryDao
+import org.aeronavis.storage.history.NavigationSessionEntity
+import org.aeronavis.storage.history.PrivacyPreferencesEntity
+import org.aeronavis.storage.history.TripHistoryRepository
+import org.aeronavis.storage.history.TripStopMetrics
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+
+private class InMemoryHistoryDao(
+    var failNextInsert: Boolean = false
+) : HistoryDao {
+    val sessions = mutableMapOf<String, NavigationSessionEntity>()
+    var prefs: PrivacyPreferencesEntity? = null
+    var insertAttempts = 0
+
+    override fun insertSession(session: NavigationSessionEntity) {
+        insertAttempts += 1
+        if (failNextInsert) {
+            throw RuntimeException("SQLITE_FULL: disk full")
+        }
+        sessions[session.sessionId] = session
+    }
+
+    override fun listActiveSessions(nowUtcMs: Long): List<NavigationSessionEntity> =
+        sessions.values
+            .filter { it.expiresAtUtcMs > nowUtcMs && it.startUtcMs <= nowUtcMs }
+            .sortedByDescending { it.startUtcMs }
+
+    override fun deleteSession(sessionId: String): Int =
+        if (sessions.remove(sessionId) != null) 1 else 0
+
+    override fun deleteAllSessions(): Int {
+        val count = sessions.size
+        sessions.clear()
+        return count
+    }
+
+    override fun purgeExpired(nowUtcMs: Long): Int {
+        val expiredIds = sessions.values.filter { it.expiresAtUtcMs <= nowUtcMs }.map { it.sessionId }
+        expiredIds.forEach { sessions.remove(it) }
+        return expiredIds.size
+    }
+
+    override fun getPreferences(): PrivacyPreferencesEntity? = prefs
+
+    override fun upsertPreferences(prefs: PrivacyPreferencesEntity) {
+        this.prefs = prefs
+    }
+}
+
+class SummaryControllerTest {
+
+    @Test
+    fun partialTripWithHistoryOffStopsCleanlyWithoutSaving() {
+        val dao = InMemoryHistoryDao()
+        var nowMs = 1_700_000_000_000L
+        val repo = TripHistoryRepository(dao)
+        val controller = SummaryController(repo, clockUtcMs = { nowMs })
+
+        assertFalse(controller.settingsState.historyEnabled)
+
+        val capture = repo.beginTrip(mode = "CAR", startUtcMs = nowMs, startElapsedNs = 10_000_000_000L)
+        nowMs += 600_000L
+        val completion = controller.completeTrip(
+            capture = capture,
+            metrics = TripStopMetrics(
+                stopUtcMs = nowMs,
+                stopElapsedNs = 610_000_000_000L,
+                trackedM = 10_000.0,
+                estimatedM = 2_000.0,
+                unknownMs = 15_000L,
+                outageMs = 45_000L,
+                maxBoundM = null,
+                endReason = "USER_STOPPED"
+            )
+        )
+
+        assertTrue(completion.tripStopped)
+        assertTrue(completion.saveStatus is SaveStatusUi.Skipped)
+        assertEquals(0, controller.settingsState.summaries.size)
+        assertEquals("Unavailable", SummaryTextFormatter.formatMaxBound(completion.maxBoundM))
+    }
+
+    @Test
+    fun partialTripWithPersistenceEnabledSavesAndFormatsDistinctMetrics() {
+        val dao = InMemoryHistoryDao()
+        var nowMs = 1_700_000_000_000L
+        val repo = TripHistoryRepository(dao)
+        val controller = SummaryController(repo, clockUtcMs = { nowMs })
+
+        controller.setHistoryEnabled(true)
+        assertTrue(controller.settingsState.historyEnabled)
+
+        val capture = repo.beginTrip(mode = "CAR", startUtcMs = nowMs, startElapsedNs = 1_000_000_000L)
+        nowMs += 300_000L
+        val completion = controller.completeTrip(
+            capture = capture,
+            metrics = TripStopMetrics(
+                stopUtcMs = nowMs,
+                stopElapsedNs = 301_000_000_000L,
+                trackedM = 10_000.0,
+                estimatedM = 2_000.0,
+                unknownMs = 10_000L,
+                outageMs = 30_000L,
+                maxBoundM = null,
+                endReason = "USER_STOPPED"
+            )
+        )
+
+        assertTrue(completion.tripStopped)
+        assertTrue(completion.saveStatus is SaveStatusUi.Saved)
+        assertEquals("Summary saved", SummaryTextFormatter.formatSaveStatus(completion.saveStatus))
+        assertEquals("10.00 km", SummaryTextFormatter.formatDistanceKm(completion.trackedM))
+        assertEquals("2.00 km", SummaryTextFormatter.formatDistanceKm(completion.estimatedM))
+        assertEquals("10 s", SummaryTextFormatter.formatDurationSeconds(completion.unknownMs))
+        assertEquals("30 s", SummaryTextFormatter.formatDurationSeconds(completion.outageMs))
+        assertNull(completion.maxBoundM)
+        assertEquals(1, controller.settingsState.summaries.size)
+    }
+
+    @Test
+    fun storageFailureStillStopsTripAndDoesNotRetrySilently() {
+        val dao = InMemoryHistoryDao(failNextInsert = true)
+        var nowMs = 1_700_000_000_000L
+        val repo = TripHistoryRepository(dao)
+        val controller = SummaryController(repo, clockUtcMs = { nowMs })
+
+        controller.setHistoryEnabled(true)
+        val capture = repo.beginTrip(mode = "CAR", startUtcMs = nowMs, startElapsedNs = 1_000_000_000L)
+        nowMs += 120_000L
+        val completion = controller.completeTrip(
+            capture = capture,
+            metrics = TripStopMetrics(
+                stopUtcMs = nowMs,
+                stopElapsedNs = 121_000_000_000L,
+                trackedM = 4_000.0,
+                estimatedM = 500.0,
+                unknownMs = 5_000L,
+                outageMs = 12_000L,
+                maxBoundM = 14.5,
+                endReason = "USER_STOPPED"
+            )
+        )
+
+        assertTrue(completion.tripStopped)
+        assertTrue(completion.saveStatus is SaveStatusUi.Failed)
+        assertTrue(SummaryTextFormatter.formatSaveStatus(completion.saveStatus).startsWith("Summary save failed:"))
+        assertEquals(1, dao.insertAttempts)
+        assertEquals(0, controller.settingsState.summaries.size)
+    }
+
+    @Test
+    fun deleteHistoryClearsSummariesAndBlocksStaleInFlightWrite() {
+        val dao = InMemoryHistoryDao()
+        var nowMs = 1_700_000_000_000L
+        val repo = TripHistoryRepository(dao)
+        val controller = SummaryController(repo, clockUtcMs = { nowMs })
+
+        controller.setHistoryEnabled(true)
+        val inFlightCapture = repo.beginTrip(mode = "CAR", startUtcMs = nowMs, startElapsedNs = 1_000_000_000L)
+
+        val deletedState = controller.deleteAllHistory()
+        assertEquals(0, deletedState.summaries.size)
+        assertEquals("All trip summaries deleted.", deletedState.deletionFeedback)
+
+        nowMs += 60_000L
+        val completion = controller.completeTrip(
+            capture = inFlightCapture,
+            metrics = TripStopMetrics(
+                stopUtcMs = nowMs,
+                stopElapsedNs = 61_000_000_000L,
+                trackedM = 1_000.0,
+                estimatedM = 200.0,
+                unknownMs = 0L,
+                outageMs = 0L,
+                maxBoundM = 8.0,
+                endReason = "USER_STOPPED"
+            )
+        )
+
+        assertTrue(completion.tripStopped)
+        assertTrue(completion.saveStatus is SaveStatusUi.Rejected)
+        assertEquals(0, controller.settingsState.summaries.size)
+    }
+
+    @Test
+    fun offlineNoticeReaderLoadsBundledAndReplaceableNoticesWithoutNetwork() {
+        val dao = InMemoryHistoryDao()
+        val repo = TripHistoryRepository(dao)
+        val controller = SummaryController(repo, noticeProvider = BundledNoticeProvider())
+
+        val privacy = controller.openNotice(NoticeType.PRIVACY)
+        val terms = controller.openNotice(NoticeType.TERMS)
+        val attribution = controller.openNotice(NoticeType.ATTRIBUTION)
+
+        assertTrue(privacy.availableOffline)
+        assertTrue(privacy.body.contains("30 days"))
+        assertTrue(terms.availableOffline)
+        assertTrue(terms.body.contains("offline"))
+        assertTrue(attribution.availableOffline)
+        assertTrue(attribution.body.contains("OpenStreetMap"))
+
+        val customProvider = BundledNoticeProvider { path ->
+            ByteArrayInputStream("Replaced policy for $path".toByteArray(Charsets.UTF_8))
+        }
+        val replacedDoc = customProvider.loadNotice(NoticeType.PRIVACY)
+        assertTrue(replacedDoc.availableOffline)
+        assertEquals("Replaced policy for notices/privacy.txt", replacedDoc.body)
+    }
+}

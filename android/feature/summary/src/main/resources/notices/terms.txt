@@ -1,0 +1,10 @@
+AeroNavis Local Terms of Use
+
+1. Driver Safety & Assistance Scope
+AeroNavis provides offline navigation and bounded inertial assistance for mounted car operation. Drivers remain solely responsible for obeying traffic laws, road signs, and safe driving practices.
+
+2. Uncertainty & Pause Behavior
+During GNSS degradation or ambiguity, AeroNavis may display estimated guidance, caution states, or pause turn-by-turn directions when uncertainty bounds are exceeded.
+
+3. No Network Guarantee
+Core local planning, trip completion, and notice reading operate offline without cloud routing or user accounts.

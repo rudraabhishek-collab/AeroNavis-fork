@@ -1,0 +1,13 @@
+AeroNavis Open-Source & Map Attributions
+
+1. Map & Routing Data
+Offline map tiles and road graph data are derived from OpenStreetMap contributors (ODbL).
+
+2. Core Libraries
+- MapLibre Native / OpenStreetMap rendering
+- GraphHopper offline routing engine
+- AndroidX Room & SQLite bundled storage
+- Kotlin & Jetpack Compose UI
+
+3. License
+AeroNavis source code is licensed under the MIT License. See the repository LICENSE file for details.
