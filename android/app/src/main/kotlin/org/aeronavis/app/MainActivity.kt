@@ -114,6 +114,9 @@ class MainActivity : ComponentActivity() {
                                 Button(onClick = {
                                     startActivity(Intent().setClassName(this@MainActivity, "$packageName.RegionActivity"))
                                 }) { Text("Manage offline maps") }
+                                Button(onClick = {
+                                    startActivity(Intent().setClassName(this@MainActivity, "$packageName.PreviewActivity"))
+                                }) { Text("Preview routes") }
                                 Button(onClick = trips::preview) { Text(stringResource(R.string.preview)) }
                             } else {
                                 Text(stringResource(R.string.no_region), style = MaterialTheme.typography.headlineMedium)
