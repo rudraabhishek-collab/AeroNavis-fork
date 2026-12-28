@@ -6,6 +6,7 @@ pluginManagement {
     }
     plugins {
         id("com.android.application") version "9.0.0"
+        id("com.android.library") version "9.0.0"
         id("org.jetbrains.kotlin.plugin.compose") version "2.2.10"
     }
 }
@@ -21,3 +22,5 @@ dependencyResolutionManagement {
 rootProject.name = "AeroNavis"
 include(":app")
 include(":core:maps:renderer")
+include(":core:sensors")
+include(":core:fusion")
