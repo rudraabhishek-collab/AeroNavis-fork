@@ -64,3 +64,8 @@ ml/logs/
 coverage/
 htmlcov/
 .coverage
+
+# Secrets & environment files
+.env
+.env.*
+!.env.example
