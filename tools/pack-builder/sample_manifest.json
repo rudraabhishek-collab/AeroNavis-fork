@@ -1,0 +1,86 @@
+{
+  "assets": {
+    "car_profile": {
+      "bytes": 47,
+      "path": "routing/car_profile.json",
+      "sha256": "496f6bc43e906a37d4079e657ae696487b2f0fa8d145441feed6221b9bf575fa"
+    },
+    "glyphs": {
+      "bytes": 27,
+      "path": "glyphs/NotoSans-Regular.pbf",
+      "sha256": "fd298b45ba668388ac7c06a6bdee9a0ed63c7970538580cf68e0ac52bd132cdc"
+    },
+    "graph": {
+      "bytes": 149,
+      "path": "routing/car_graph.json",
+      "sha256": "7346ba2e68404a99cb0a12000a792d75671aac52faab6c4e59137179b84c40ec"
+    },
+    "license_credits": {
+      "bytes": 69,
+      "path": "ATTRIBUTION.txt",
+      "sha256": "11e3dbae92f49aaf6faee6029a262f0933a77ee80e9779081aeec04ecef17d64"
+    },
+    "maneuver_text": {
+      "bytes": 46,
+      "path": "routing/maneuvers_en.json",
+      "sha256": "9207c62a96452e1c5b82c5a10f201eafd907545785312c9fb045084e55646864"
+    },
+    "name_index": {
+      "bytes": 79,
+      "path": "search/names.json",
+      "sha256": "eabaec13a556ffa9daccb67b4f54fee9ae97323b262620834b295754542af252"
+    },
+    "sprites": {
+      "bytes": 33,
+      "path": "sprites/sprites.json",
+      "sha256": "80c10f76ed3a299d479854b38fbf787fd15d81ed752d0d9666377777f55e14ca"
+    },
+    "style": {
+      "bytes": 39,
+      "path": "style/style.json",
+      "sha256": "480b9fae6962bee50d7b9ba39cd89dac1dac5740ac63d4f9be18382ad3117ba9"
+    },
+    "tiles": {
+      "bytes": 63,
+      "path": "tiles/region_tiles.json",
+      "sha256": "0ce1a0dec50a89096aa92cd273bea7532aeba8b7d16af8b11e2550a91bf6e799"
+    }
+  },
+  "component_versions": {
+    "graph_builder": "0.1.0",
+    "style": "1.0.0"
+  },
+  "coverage_polygon": [
+    [
+      [
+        77.22,
+        28.61
+      ],
+      [
+        77.27,
+        28.61
+      ],
+      [
+        77.27,
+        28.635
+      ],
+      [
+        77.22,
+        28.635
+      ],
+      [
+        77.22,
+        28.61
+      ]
+    ]
+  ],
+  "expanded_size_bytes": 552,
+  "graph_format": "synthetic-car-graph-v1",
+  "minimum_app_version": "0.1.0",
+  "region_id": "in-del-pragati-v1",
+  "release_sequence": 1,
+  "schema_version": "1.0.0",
+  "signing_key_id": "test-fixture-key-1",
+  "source_date": "2026-12-24",
+  "version": "2026.12.24"
+}
