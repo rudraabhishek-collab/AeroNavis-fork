@@ -13,4 +13,6 @@ For #22, see [mounted IMU windows](src/data/windows/README.md) for causal sampli
 
 For independent scoring, see [IMU and reference clock alignment](src/data/sync/README.md) for the private export command, validity masks and synthetic results.
 
+For #40, see [LiteRT float32 & INT8 export](scripts/export/README.md) and the [comparison report](scripts/export/EXPORT_COMPARISON_REPORT.md) for compatibility checks, tolerances, and measured INT8 rejection evidence.
+
 See [docs/TRD.md](../docs/TRD.md) §4, [docs/RESEARCH_FEASIBILITY_RISKS.md](../docs/RESEARCH_FEASIBILITY_RISKS.md), and [CONTRIBUTING.md](../CONTRIBUTING.md) §12.
