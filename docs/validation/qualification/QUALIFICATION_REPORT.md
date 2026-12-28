@@ -3,10 +3,10 @@
 **Issue:** `#60` (`[P0 · 30/47] Qualify outage horizons and release limits`)  
 **Owner:** `@shahkhushi0307` · **Reviewer:** `@rudraabhishek-collab`  
 **Schema Version:** `1.0.0`  
-**Overall Qualification Decision:** **`HOLD` (`0 s` qualified across all tiers pending `#58` and `#59` physical evidence)**
+**Overall Qualification Decision:** **`HOLD` (`0 s` qualified across all tiers — `#58` and `#59` closed with pending physical device/field drives)**
 
 > [!IMPORTANT]
-> Per `#58` ([PERFORMANCE_EVALUATION_REPORT.md](../performance/PERFORMANCE_EVALUATION_REPORT.md)) and `#59` ([FIELD_COHORT_LEDGER.md](../field/FIELD_COHORT_LEDGER.md)), physical Android release-build captures and mounted-car field trials are still pending (`HOLD_PENDING_DEVICE_RUN` / `PENDING_PHYSICAL_DRIVES`). Per `#60` rules, insufficient evidence sets the qualified estimate horizon to **`0 s`** for every tier and condition.
+> Both `#58` ([PERFORMANCE_EVALUATION_REPORT.md](../performance/PERFORMANCE_EVALUATION_REPORT.md), `HOLD_PENDING_DEVICE_RUN`) and `#59` ([FIELD_COHORT_LEDGER.md](../field/FIELD_COHORT_LEDGER.md), `PENDING_PHYSICAL_DRIVES`) are now closed with zero physical Android release-build captures or mounted-car field trials. Per `#60` acceptance rules, insufficient physical evidence sets the qualified estimate horizon to **`0 s`** for every tier and condition (`HOLD`).
 
 ---
 
