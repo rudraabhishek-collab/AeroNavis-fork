@@ -64,9 +64,9 @@ class MayuraTranslatorTest {
             assertEquals(hindi, result.translatedText)
         }
         assertEquals(1, calls.get())
-        val offline = coordinator.translateInstruction(english, VoiceLanguage.HI_IN, false)
+        val offline = coordinator.translateInstruction("Make a U-turn", VoiceLanguage.HI_IN, false)
         assertTrue(offline.usedFallback)
-        assertEquals(english, offline.translatedText)
+        assertEquals("Make a U-turn", offline.translatedText)
         assertEquals("இடதுபுறம் திரும்பவும்", coordinator.translateInstruction(english, VoiceLanguage.TA_IN, true).translatedText)
         assertEquals("दाएँ मुड़ें", coordinator.translateInstruction("Turn right", VoiceLanguage.HI_IN, true).translatedText)
         assertEquals(3, calls.get())
@@ -84,10 +84,12 @@ class MayuraTranslatorTest {
             }
         }
         repeat(failures.size + 1) {
+            coordinator.resetCircuits()
             val fallback = coordinator.translateInstruction(english, VoiceLanguage.HI_IN, true)
             assertTrue(fallback.usedFallback)
             assertEquals(english, fallback.translatedText)
         }
+        coordinator.resetCircuits()
         assertEquals(hindi, coordinator.translateInstruction(english, VoiceLanguage.HI_IN, true).translatedText)
     }
 

@@ -43,7 +43,8 @@ class MayuraTranslator internal constructor(origin: String, client: OkHttpClient
                 it.isJsonPrimitive && it.asJsonPrimitive.isString
             }?.asString
             if (string("original_text") != text) return null
-            return string("translated_text")
+            val translated = string("translated_text") ?: return null
+            return translated.takeIf { it.isNotBlank() && it != text }
         }
     }
 }
