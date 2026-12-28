@@ -1,7 +1,7 @@
 # AeroNavis Offline Support Matrix (`#62`)
 
 **Issue:** `#62` (`[P0 · 32/47] Prepare offline notices and evidence-backed support guide`)  
-**Status:** **`HOLD`** *(partial release documentation; awaiting `#58`, `#59`, and `#60` physical device/field qualification)*
+**Status:** **`HOLD`** *(evidenced release guide finalized for `#63` handoff; `#58`, `#59`, and `#60` record `0 s` qualified horizon)*
 
 > [!IMPORTANT]
 > Every numerical claim and device capability below is traced directly to its verification artifact. Where physical Android or field-trial evidence is pending, the capability is marked **`HOLD` (`0 s` qualified horizon)** with no performance promises made.
