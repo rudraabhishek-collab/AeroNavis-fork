@@ -10,11 +10,12 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.aeronavis.app.trip.estimator.*
+import org.aeronavis.driving.*
 import kotlin.math.cos
 
 internal data class PackId(val region: String, val version: String, val digest: String)
 internal enum class Stage { ACQUIRING, ROUTING, GUIDING, PAUSED, REROUTING, ARRIVED, STOPPED }
-internal enum class Pause { POSITION, AMBIGUOUS, OFF_ROUTE, NO_ROUTE, REGION }
+internal enum class Pause { WEAK, POSITION, AMBIGUOUS, OFF_ROUTE, NO_ROUTE, REGION }
 
 internal data class Journey(
     val tripId: String,
@@ -24,8 +25,33 @@ internal data class Journey(
     val route: RouteResult? = null,
     val instruction: String? = null,
     val reason: Pause? = null,
-    val lastReliableNs: Long? = null
-)
+    val diagram: LocalDiagram,
+    val lastFix: ReliableFix? = null,
+    val nextDistanceM: Double? = null
+) {
+    val lastReliableNs get() = lastFix?.atNs
+
+    fun drivingView(nowNs: Long): DrivingView {
+        val condition = when (stage) {
+            Stage.ACQUIRING -> Condition.WAITING
+            Stage.ROUTING -> Condition.ROUTING
+            Stage.GUIDING -> Condition.GOOD
+            Stage.REROUTING -> Condition.REROUTING
+            Stage.ARRIVED -> Condition.ARRIVED
+            Stage.STOPPED -> Condition.STOPPED
+            Stage.PAUSED -> when (reason) {
+                Pause.WEAK -> Condition.WEAK
+                Pause.AMBIGUOUS -> Condition.FORK
+                Pause.OFF_ROUTE -> Condition.OFF_ROUTE
+                Pause.NO_ROUTE -> Condition.NO_ROUTE
+                Pause.REGION -> Condition.REGION
+                Pause.POSITION, null -> Condition.LOST
+            }
+        }
+        return DriveFrame(condition, diagram, route?.geometryNodes.orEmpty(), lastFix,
+            instruction, nextDistanceM).present(nowNs, QualityConfig().outageTimeoutNs)
+    }
+}
 
 internal enum class Purpose { LIVE_START, REROUTE }
 internal data class Ticket(val pack: PackId, val request: RouteRequest, val poseNs: Long, val purpose: Purpose)
@@ -37,6 +63,7 @@ internal data class LivePlan(
     val previewId: Long,
     val destination: String,
     val origin: EnuOrigin,
+    val diagram: LocalDiagram,
     val candidates: (PublishedPose) -> List<RoadSegmentCandidate>,
     val calculate: suspend (Ticket) -> Reply,
     val healthy: () -> Boolean,
@@ -54,7 +81,7 @@ internal class TripCoordinator(
 ) {
     private val workers = SupervisorJob()
     private val scope = CoroutineScope(workers + control)
-    private val mutable = MutableStateFlow(Journey(id, plan.pack))
+    private val mutable = MutableStateFlow(Journey(id, plan.pack, diagram = plan.diagram))
     val state = mutable.asStateFlow()
     private val quality = QualityConfig()
     private val policy = GuidancePolicyEngine()
@@ -76,8 +103,11 @@ internal class TripCoordinator(
     fun location(time: Long, latitude: Double, longitude: Double, accuracy: Double) {
         if (stopped || mutable.value.stage == Stage.ARRIVED || time <= lastObservation) return
         if (!authorized() || time < startedAt || !fresh(time) || latitude !in -90.0..90.0 || longitude !in -180.0..180.0 ||
-            !accuracy.isFinite() || accuracy <= 0 || accuracy > quality.maxGoodAccuracyM
+            !accuracy.isFinite() || accuracy <= 0
         ) return pause(Pause.POSITION)
+        if (accuracy > quality.maxGoodAccuracyM) {
+            return pause(if (mutable.value.lastFix == null) Pause.POSITION else Pause.WEAK)
+        }
         if (!plan.healthy()) return pause(Pause.REGION)
         if (lastObservation >= 0 && time - lastObservation >= quality.outageTimeoutNs) pause(Pause.POSITION)
         lastObservation = time
@@ -103,11 +133,12 @@ internal class TripCoordinator(
             road = node
         }
         consecutive++
-        val current = mutable.value.copy(lastReliableNs = time)
-        mutable.value = current
-        if (pending != null) return
+        val xy = pose.positionEnu ?: return pause(Pause.POSITION)
+        val current = mutable.value.copy(lastFix = ReliableFix(GroundPoint(xy[0], xy[1]), time))
         val route = current.route
-        if (route == null) {
+        if (pending != null || route == null) {
+            mutable.value = current
+            if (pending != null) return
             if (current.reason == Pause.NO_ROUTE && node == failedOrigin) return
             if (consecutive >= quality.recoveryRequiredFixes) dispatch(node, time, Purpose.LIVE_START)
             return
@@ -115,15 +146,18 @@ internal class TripCoordinator(
         val index = route.geometryNodes.indexOf(node)
         if (index < progress) {
             // No old cue may survive even the first suspected departure.
-            mutable.value = current.copy(stage = Stage.PAUSED, reason = Pause.OFF_ROUTE, instruction = null)
+            mutable.value = current.copy(stage = Stage.PAUSED, reason = Pause.OFF_ROUTE, instruction = null, nextDistanceM = null)
             if (policy.permitsReroute(true, consecutive)) dispatch(node, time, Purpose.REROUTE)
             return
         }
-        if (current.stage == Stage.PAUSED && consecutive < quality.recoveryRequiredFixes) return
-        guide(route, index)
+        if (current.stage == Stage.PAUSED && consecutive < quality.recoveryRequiredFixes) {
+            mutable.value = current
+            return
+        }
+        guide(route, index, current)
     }
 
-    private fun guide(route: RouteResult, index: Int) {
+    private fun guide(route: RouteResult, index: Int, current: Journey = mutable.value) {
         progress = index
         val instruction = route.maneuvers.getOrNull(index)?.instruction
         // The fixture only supplies satellite fixes. No mounted sensor contributes to this cue.
@@ -132,7 +166,8 @@ internal class TripCoordinator(
             candidateManeuvers = listOfNotNull(instruction), networkAvailable = false
         ))
         val arrived = index == route.geometryNodes.lastIndex
-        mutable.value = mutable.value.copy(
+        mutable.value = current.copy(
+            nextDistanceM = route.maneuvers.getOrNull(index)?.distanceM,
             stage = when {
                 arrived -> Stage.ARRIVED
                 decision.mode == GuidanceMode.ACTIVE -> Stage.GUIDING
@@ -147,7 +182,7 @@ internal class TripCoordinator(
         failedOrigin = null
         pending = ticket
         mutable.value = mutable.value.copy(stage = if (purpose == Purpose.REROUTE) Stage.REROUTING else Stage.ROUTING,
-            pending = sequence, reason = null, instruction = null)
+            pending = sequence, reason = null, instruction = null, nextDistanceM = null)
         work = scope.launch {
             val result = try {
                 withContext(worker) { plan.calculate(ticket) }
@@ -203,7 +238,7 @@ internal class TripCoordinator(
         cancelPending()
         consecutive = 0
         road = null
-        mutable.value = mutable.value.copy(stage = Stage.PAUSED, pending = null, instruction = null,
+        mutable.value = mutable.value.copy(stage = Stage.PAUSED, pending = null, instruction = null, nextDistanceM = null,
             route = if (reason == Pause.NO_ROUTE || reason == Pause.REGION) null else mutable.value.route,
             reason = reason)
     }
@@ -211,7 +246,7 @@ internal class TripCoordinator(
     fun stop(detach: () -> Unit) {
         if (stopped) return
         stopped = true
-        mutable.value = Journey(id, plan.pack, Stage.STOPPED)
+        mutable.value = Journey(id, plan.pack, Stage.STOPPED, diagram = plan.diagram)
         cancelPending()
         workers.cancel()
         estimator = null

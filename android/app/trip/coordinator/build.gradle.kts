@@ -18,6 +18,7 @@ java { targetCompatibility = JavaVersion.VERSION_17 }
 
 dependencies {
     testImplementation(project(":feature:preview"))
+    testImplementation(project(":feature:driving"))
     testImplementation(project(":feature:region-manager"))
     testImplementation("com.google.code.gson:gson:2.11.0")
     testImplementation("junit:junit:4.13.2")
