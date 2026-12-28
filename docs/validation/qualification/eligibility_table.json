@@ -2,9 +2,9 @@
   "schema_version": "1.0.0",
   "issue": "#60",
   "overall_decision": "HOLD",
-  "blocking_inputs": [
-    "#58 (HOLD_PENDING_DEVICE_RUN)",
-    "#59 (PENDING_PHYSICAL_DRIVES)"
+  "recorded_inputs": [
+    "#58 (CLOSED - HOLD_PENDING_DEVICE_RUN)",
+    "#59 (CLOSED - PENDING_PHYSICAL_DRIVES)"
   ],
   "targets": {
     "routine_recovery_p95_max_m": 2.0,
