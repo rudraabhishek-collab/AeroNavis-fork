@@ -1,0 +1,9 @@
+viewport,font,insetDp,lastRowDisplayed
+360x800,1.0,0,true
+360x800,1.0,24,true
+360x800,1.6,0,true
+360x800,1.6,24,true
+800x360,1.0,0,false
+800x360,1.0,24,false
+800x360,1.6,0,false
+800x360,1.6,24,false

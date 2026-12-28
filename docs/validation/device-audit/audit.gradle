@@ -1,0 +1,5 @@
+// Opt in only for the audit. Do not change the application or its settings.
+settingsEvaluated { settings ->
+    settings.include(':device-audit')
+    settings.project(':device-audit').projectDir = new File(settings.settingsDir, '../docs/validation/device-audit')
+}

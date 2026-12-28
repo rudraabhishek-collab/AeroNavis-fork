@@ -1,0 +1,217 @@
+screen,viewport,font,insetDp,control,widthDp,heightDp,touchWidthDp,touchHeightDp,visible,callback
+regions,360x800,1.0,0,‹  Back,72,40,72,48,true,1
+regions,360x800,1.0,0,Install sample map,320,48,320,48,true,1
+regions,360x800,1.0,0,Import local ZIP,320,48,320,48,true,1
+regions,360x800,1.0,24,‹  Back,72,40,72,48,true,1
+regions,360x800,1.0,24,Install sample map,320,48,320,48,true,1
+regions,360x800,1.0,24,Import local ZIP,320,48,320,48,true,1
+regions,360x800,1.6,0,‹  Back,101,48,101,48,true,1
+regions,360x800,1.6,0,Install sample map,320,48,320,48,true,1
+regions,360x800,1.6,0,Import local ZIP,320,48,320,48,true,1
+regions,360x800,1.6,24,‹  Back,101,48,101,48,true,1
+regions,360x800,1.6,24,Install sample map,320,48,320,48,true,1
+regions,360x800,1.6,24,Import local ZIP,320,48,320,48,true,1
+regions,800x360,1.0,0,‹  Back,72,40,72,48,true,1
+regions,800x360,1.0,0,Install sample map,324,48,324,48,true,1
+regions,800x360,1.0,0,Import local ZIP,324,48,324,48,true,1
+regions,800x360,1.0,24,‹  Back,72,40,72,48,true,1
+regions,800x360,1.0,24,Install sample map,324,48,324,48,true,1
+regions,800x360,1.0,24,Import local ZIP,324,48,324,48,true,1
+regions,800x360,1.6,0,‹  Back,101,48,101,48,true,1
+regions,800x360,1.6,0,Install sample map,324,48,324,48,true,1
+regions,800x360,1.6,0,Import local ZIP,324,48,324,48,true,1
+regions,800x360,1.6,24,‹  Back,101,48,101,48,true,1
+regions,800x360,1.6,24,Install sample map,324,48,324,48,true,1
+regions,800x360,1.6,24,Import local ZIP,324,48,324,48,true,1
+cancel,360x800,1.0,0,‹  Back,72,40,72,48,true,1
+cancel,360x800,1.0,0,Cancel transfer,154,40,154,48,true,1
+cancel,360x800,1.0,24,‹  Back,72,40,72,48,true,1
+cancel,360x800,1.0,24,Cancel transfer,154,40,154,48,true,1
+cancel,360x800,1.6,0,‹  Back,101,48,101,48,true,1
+cancel,360x800,1.6,0,Cancel transfer,217,48,217,48,true,1
+cancel,360x800,1.6,24,‹  Back,101,48,101,48,true,1
+cancel,360x800,1.6,24,Cancel transfer,217,48,217,48,true,1
+cancel,800x360,1.0,0,‹  Back,72,40,72,48,true,1
+cancel,800x360,1.0,0,Cancel transfer,154,40,154,48,true,1
+cancel,800x360,1.0,24,‹  Back,72,40,72,48,true,1
+cancel,800x360,1.0,24,Cancel transfer,154,40,154,48,true,1
+cancel,800x360,1.6,0,‹  Back,101,48,101,48,true,1
+cancel,800x360,1.6,0,Cancel transfer,217,48,217,48,true,1
+cancel,800x360,1.6,24,‹  Back,101,48,101,48,true,1
+cancel,800x360,1.6,24,Cancel transfer,217,48,217,48,true,1
+retry,360x800,1.0,0,‹  Back,72,40,72,48,true,1
+retry,360x800,1.0,0,Retry,320,48,320,48,true,1
+retry,360x800,1.0,0,Import local ZIP,320,48,320,48,true,1
+retry,360x800,1.0,24,‹  Back,72,40,72,48,true,1
+retry,360x800,1.0,24,Retry,320,48,320,48,true,1
+retry,360x800,1.0,24,Import local ZIP,320,48,320,48,true,1
+retry,360x800,1.6,0,‹  Back,101,48,101,48,true,1
+retry,360x800,1.6,0,Retry,320,48,320,48,true,1
+retry,360x800,1.6,0,Import local ZIP,320,48,320,48,true,1
+retry,360x800,1.6,24,‹  Back,101,48,101,48,true,1
+retry,360x800,1.6,24,Retry,320,48,320,48,true,1
+retry,360x800,1.6,24,Import local ZIP,320,48,320,48,true,1
+retry,800x360,1.0,0,‹  Back,72,40,72,48,true,1
+retry,800x360,1.0,0,Retry,324,48,324,48,true,1
+retry,800x360,1.0,0,Import local ZIP,324,48,324,48,true,1
+retry,800x360,1.0,24,‹  Back,72,40,72,48,true,1
+retry,800x360,1.0,24,Retry,324,48,324,48,true,1
+retry,800x360,1.0,24,Import local ZIP,324,48,324,48,true,1
+retry,800x360,1.6,0,‹  Back,101,48,101,48,true,1
+retry,800x360,1.6,0,Retry,324,48,324,48,true,1
+retry,800x360,1.6,0,Import local ZIP,324,48,324,48,true,1
+retry,800x360,1.6,24,‹  Back,101,48,101,48,true,1
+retry,800x360,1.6,24,Retry,324,48,324,48,true,1
+retry,800x360,1.6,24,Import local ZIP,324,48,324,48,true,1
+resume,360x800,1.0,0,‹  Back,72,40,72,48,true,1
+resume,360x800,1.0,0,Resume,320,48,320,48,true,1
+resume,360x800,1.0,0,Import local ZIP,320,48,320,48,true,1
+resume,360x800,1.0,24,‹  Back,72,40,72,48,true,1
+resume,360x800,1.0,24,Resume,320,48,320,48,true,1
+resume,360x800,1.0,24,Import local ZIP,320,48,320,48,true,1
+resume,360x800,1.6,0,‹  Back,101,48,101,48,true,1
+resume,360x800,1.6,0,Resume,320,48,320,48,true,1
+resume,360x800,1.6,0,Import local ZIP,320,48,320,48,true,1
+resume,360x800,1.6,24,‹  Back,101,48,101,48,true,1
+resume,360x800,1.6,24,Resume,320,48,320,48,true,1
+resume,360x800,1.6,24,Import local ZIP,320,48,320,48,true,1
+resume,800x360,1.0,0,‹  Back,72,40,72,48,true,1
+resume,800x360,1.0,0,Resume,324,48,324,48,true,1
+resume,800x360,1.0,0,Import local ZIP,324,48,324,48,true,1
+resume,800x360,1.0,24,‹  Back,72,40,72,48,true,1
+resume,800x360,1.0,24,Resume,324,48,324,48,true,1
+resume,800x360,1.0,24,Import local ZIP,324,48,324,48,true,1
+resume,800x360,1.6,0,‹  Back,101,48,101,48,true,1
+resume,800x360,1.6,0,Resume,324,48,324,48,true,1
+resume,800x360,1.6,0,Import local ZIP,324,48,324,48,true,1
+resume,800x360,1.6,24,‹  Back,101,48,101,48,true,1
+resume,800x360,1.6,24,Resume,324,48,324,48,true,1
+resume,800x360,1.6,24,Import local ZIP,324,48,324,48,true,1
+preview,360x800,1.0,0,‹  Back,72,40,72,48,true,1
+preview,360x800,1.0,0,Search installed places,320,66,320,66,true,1
+preview,360x800,1.0,0,Preview route,320,48,320,48,true,1
+preview,360x800,1.0,0,Start guidance,320,48,320,48,true,1
+preview,360x800,1.0,24,‹  Back,72,40,72,48,true,1
+preview,360x800,1.0,24,Search installed places,320,66,320,66,true,1
+preview,360x800,1.0,24,Preview route,320,48,320,48,true,1
+preview,360x800,1.0,24,Start guidance,320,48,320,48,true,1
+preview,360x800,1.6,0,‹  Back,101,48,101,48,true,1
+preview,360x800,1.6,0,Search installed places,320,121,320,121,true,1
+preview,360x800,1.6,0,Preview route,320,48,320,48,true,1
+preview,360x800,1.6,0,Start guidance,320,48,320,48,true,1
+preview,360x800,1.6,24,‹  Back,101,48,101,48,true,1
+preview,360x800,1.6,24,Search installed places,320,121,320,121,true,1
+preview,360x800,1.6,24,Preview route,320,48,320,48,true,1
+preview,360x800,1.6,24,Start guidance,320,48,320,48,true,1
+preview,800x360,1.0,0,‹  Back,72,40,72,48,true,1
+preview,800x360,1.0,0,Search installed places,370,66,370,66,true,1
+preview,800x360,1.0,0,Preview route,370,48,370,48,true,1
+preview,800x360,1.0,0,Start guidance,370,48,370,48,true,1
+preview,800x360,1.0,24,‹  Back,72,40,72,48,true,1
+preview,800x360,1.0,24,Search installed places,370,66,370,66,true,1
+preview,800x360,1.0,24,Preview route,370,48,370,48,true,1
+preview,800x360,1.0,24,Start guidance,370,48,370,48,true,1
+preview,800x360,1.6,0,‹  Back,101,48,101,48,true,1
+preview,800x360,1.6,0,Search installed places,370,88,370,88,true,1
+preview,800x360,1.6,0,Preview route,370,48,370,48,true,1
+preview,800x360,1.6,0,Start guidance,370,48,370,48,true,1
+preview,800x360,1.6,24,‹  Back,101,48,101,48,true,1
+preview,800x360,1.6,24,Search installed places,370,88,370,88,true,1
+preview,800x360,1.6,24,Preview route,370,48,370,48,true,1
+preview,800x360,1.6,24,Start guidance,370,48,370,48,true,1
+mount,360x800,1.0,0,Retry stationary check,203,40,203,48,true,1
+mount,360x800,1.0,24,Retry stationary check,203,40,203,48,true,1
+mount,360x800,1.6,0,Retry stationary check,296,48,296,48,true,1
+mount,360x800,1.6,24,Retry stationary check,296,48,296,48,true,1
+mount,800x360,1.0,0,Retry stationary check,203,40,203,48,true,1
+mount,800x360,1.0,24,Retry stationary check,203,40,203,48,true,1
+mount,800x360,1.6,0,Retry stationary check,296,48,296,48,true,1
+mount,800x360,1.6,24,Retry stationary check,296,48,296,48,true,1
+driving,360x800,1.0,0,Stop,88,56,88,56,true,1
+driving,360x800,1.0,24,Stop,88,56,88,56,true,1
+driving,360x800,1.6,0,Stop,101,56,101,56,true,1
+driving,360x800,1.6,24,Stop,101,56,101,56,true,1
+driving,800x360,1.0,0,Stop,88,56,88,56,true,1
+driving,800x360,1.0,24,Stop,88,56,88,56,true,1
+driving,800x360,1.6,0,Stop,101,56,101,56,true,1
+driving,800x360,1.6,24,Stop,101,56,101,56,true,1
+paused,360x800,1.0,0,Stop,88,56,88,56,true,1
+paused,360x800,1.0,24,Stop,88,56,88,56,true,1
+paused,360x800,1.6,0,Stop,101,56,101,56,true,1
+paused,360x800,1.6,24,Stop,101,56,101,56,true,1
+paused,800x360,1.0,0,Stop,88,56,88,56,true,1
+paused,800x360,1.0,24,Stop,88,56,88,56,true,1
+paused,800x360,1.6,0,Stop,101,56,101,56,true,1
+paused,800x360,1.6,24,Stop,101,56,101,56,true,1
+summary,360x800,1.0,0,History & Notices,169,40,169,48,true,1
+summary,360x800,1.0,0,Done,84,40,84,48,true,1
+summary,360x800,1.0,24,History & Notices,169,40,169,48,true,1
+summary,360x800,1.0,24,Done,84,40,84,48,true,1
+summary,360x800,1.6,0,History & Notices,241,48,241,48,true,1
+summary,360x800,1.6,0,Done,75,112,75,112,true,1
+summary,360x800,1.6,24,History & Notices,241,48,241,48,true,1
+summary,360x800,1.6,24,Done,75,112,75,112,true,1
+summary,800x360,1.0,0,History & Notices,169,40,169,48,true,1
+summary,800x360,1.0,0,Done,84,40,84,48,true,1
+summary,800x360,1.0,24,History & Notices,169,40,169,48,true,1
+summary,800x360,1.0,24,Done,84,40,84,48,true,1
+summary,800x360,1.6,0,History & Notices,241,48,241,48,true,1
+summary,800x360,1.6,0,Done,106,48,106,48,true,1
+summary,800x360,1.6,24,History & Notices,241,48,241,48,true,1
+summary,800x360,1.6,24,Done,106,48,106,48,true,1
+settings,360x800,1.0,0,(unnamed),52,32,52,48,true,1
+settings,360x800,1.0,0,Delete all history,164,40,164,48,true,1
+settings,360x800,1.0,0,Delete,93,40,93,48,true,1
+settings,360x800,1.0,0,Delete,93,40,93,48,true,1
+settings,360x800,1.0,0,Privacy Notice,147,40,147,48,true,1
+settings,360x800,1.0,0,Terms of Use,139,40,139,48,true,1
+settings,360x800,1.0,0,Open-Source & Map Attributions,26,556,48,556,true,1
+settings,360x800,1.0,24,(unnamed),52,32,52,48,true,1
+settings,360x800,1.0,24,Delete all history,164,40,164,48,true,1
+settings,360x800,1.0,24,Delete,93,40,93,48,true,1
+settings,360x800,1.0,24,Delete,93,40,93,48,true,1
+settings,360x800,1.0,24,Privacy Notice,147,40,147,48,true,1
+settings,360x800,1.0,24,Terms of Use,139,40,139,48,true,1
+settings,360x800,1.0,24,Open-Source & Map Attributions,26,556,48,556,true,1
+settings,360x800,1.6,0,(unnamed),52,32,52,48,true,1
+settings,360x800,1.6,0,Delete all history,233,48,233,48,true,1
+settings,360x800,1.6,0,Delete,119,48,119,48,true,1
+settings,360x800,1.6,0,Delete,119,48,119,48,true,1
+settings,360x800,1.6,0,Privacy Notice,207,48,207,48,true,1
+settings,360x800,1.6,0,Terms of Use,113,112,113,112,true,1
+settings,360x800,1.6,0,Open-Source & Map Attributions,0,0,48,824,false,0
+settings,360x800,1.6,24,(unnamed),52,32,52,48,true,1
+settings,360x800,1.6,24,Delete all history,233,48,233,48,true,1
+settings,360x800,1.6,24,Delete,119,48,119,48,true,1
+settings,360x800,1.6,24,Delete,119,48,119,48,true,1
+settings,360x800,1.6,24,Privacy Notice,207,48,207,48,true,1
+settings,360x800,1.6,24,Terms of Use,113,112,113,112,true,1
+settings,360x800,1.6,24,Open-Source & Map Attributions,0,0,48,776,false,0
+settings,800x360,1.0,0,(unnamed),52,32,52,48,true,1
+settings,800x360,1.0,0,Delete all history,164,40,164,48,true,1
+settings,800x360,1.0,0,Delete,93,40,93,48,true,1
+settings,800x360,1.0,0,Delete,93,40,93,48,true,1
+settings,800x360,1.0,0,Privacy Notice,147,40,147,48,true,1
+settings,800x360,1.0,0,Terms of Use,139,40,139,48,true,1
+settings,800x360,1.0,0,Open-Source & Map Attributions,272,40,272,48,true,1
+settings,800x360,1.0,24,(unnamed),52,32,52,48,true,1
+settings,800x360,1.0,24,Delete all history,164,40,164,48,true,1
+settings,800x360,1.0,24,Delete,93,40,93,48,true,1
+settings,800x360,1.0,24,Delete,93,40,93,48,true,1
+settings,800x360,1.0,24,Privacy Notice,147,40,147,48,true,1
+settings,800x360,1.0,24,Terms of Use,139,40,139,48,true,1
+settings,800x360,1.0,24,Open-Source & Map Attributions,272,40,272,48,true,1
+settings,800x360,1.6,0,(unnamed),52,32,52,48,true,1
+settings,800x360,1.6,0,Delete all history,233,48,233,48,true,1
+settings,800x360,1.6,0,Delete,119,48,119,48,true,1
+settings,800x360,1.6,0,Delete,119,48,119,48,true,1
+settings,800x360,1.6,0,Privacy Notice,207,48,207,48,true,1
+settings,800x360,1.6,0,Terms of Use,193,48,193,48,true,1
+settings,800x360,1.6,0,Open-Source & Map Attributions,352,80,352,80,true,1
+settings,800x360,1.6,24,(unnamed),52,32,52,48,true,1
+settings,800x360,1.6,24,Delete all history,233,48,233,48,true,1
+settings,800x360,1.6,24,Delete,119,48,119,48,true,1
+settings,800x360,1.6,24,Delete,119,48,119,48,true,1
+settings,800x360,1.6,24,Privacy Notice,207,48,207,48,true,1
+settings,800x360,1.6,24,Terms of Use,193,48,193,48,true,1
+settings,800x360,1.6,24,Open-Source & Map Attributions,352,80,352,80,true,1

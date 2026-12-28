@@ -1,0 +1,13 @@
+notice,viewport,font,insetDp,bodyPresent,endReached
+PRIVACY,360x800,1.0,24,true,true
+PRIVACY,360x800,1.6,24,true,true
+PRIVACY,800x360,1.0,24,true,true
+PRIVACY,800x360,1.6,24,true,true
+TERMS,360x800,1.0,24,true,true
+TERMS,360x800,1.6,24,true,true
+TERMS,800x360,1.0,24,true,true
+TERMS,800x360,1.6,24,true,true
+ATTRIBUTION,360x800,1.0,24,true,true
+ATTRIBUTION,360x800,1.6,24,true,true
+ATTRIBUTION,800x360,1.0,24,true,true
+ATTRIBUTION,800x360,1.6,24,true,true
