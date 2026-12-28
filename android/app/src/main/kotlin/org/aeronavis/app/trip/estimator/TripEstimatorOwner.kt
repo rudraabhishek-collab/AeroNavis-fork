@@ -297,8 +297,10 @@ class TripEstimatorOwner(
         if (existing == null || healthTrackingInvalid || !mountStable || !yawResolved) {
             // Seed or operate in honest satellite-only mode without relying on IMU drift.
             val sigma = c.horizAccuracyM.coerceAtLeast(1.0)
-            val seededVel = if (c.speedMps != null && c.courseRad != null && c.speedMps.isFinite() && c.courseRad.isFinite()) {
-                doubleArrayOf(c.speedMps * kotlin.math.sin(c.courseRad), c.speedMps * kotlin.math.cos(c.courseRad), 0.0)
+            val speed = c.speedMps
+            val course = c.courseRad
+            val seededVel = if (speed != null && course != null && speed.isFinite() && course.isFinite()) {
+                doubleArrayOf(speed * kotlin.math.sin(course), speed * kotlin.math.cos(course), 0.0)
             } else {
                 doubleArrayOf(0.0, 0.0, 0.0)
             }
