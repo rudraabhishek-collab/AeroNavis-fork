@@ -1,0 +1,21 @@
+source,use,fg,bg,ratio,minimum,result
+DrivingScreen.kt,instruction,FFFFFF,0F172A,17.85,4.5,PASS
+DrivingScreen.kt,distance,93C5FD,0F172A,9.90,3,PASS
+DrivingScreen.kt,reliable,166534,FFFFFF,7.13,4.5,PASS
+DrivingScreen.kt,weak or estimated,92400E,FFFFFF,7.09,4.5,PASS
+DrivingScreen.kt,pause and Stop,B91C1C,FFFFFF,6.47,4.5,PASS
+DrivingScreen.kt,credits,0F172A,F8FAFC,17.06,4.5,PASS
+DrivingScreen.kt,live route on casing,1D4ED8,FFFFFF,6.70,3,PASS
+DrivingScreen.kt,paused route on casing,475569,FFFFFF,7.58,3,PASS
+PreviewScreen.kt,offline banner,00675F,DFF0EE,5.74,4.5,PASS
+PreviewScreen.kt,Start guidance,162F42,F5F8FA,12.96,4.5,PASS
+PreviewScreen.kt,warning,90400D,FFEBD9,6.20,4.5,PASS
+PreviewScreen.kt,secondary,455F70,F5F8FA,6.30,4.5,PASS
+RegionScreen.kt,import,00675F,F5F8FA,6.34,4.5,PASS
+RegionScreen.kt,secondary,455F70,F5F8FA,6.30,4.5,PASS
+RegionScreen.kt,warning,90400D,FFEBD9,6.20,4.5,PASS
+Material light,surface text,1D1B20,FEF7FF,16.23,4.5,PASS
+Material light,button,FFFFFF,6750A4,6.44,4.5,PASS
+Material light,outline label,6750A4,FEF7FF,6.12,4.5,PASS
+Material light,card text,49454F,E7E0EC,7.24,4.5,PASS
+Material light,outline,79747E,FEF7FF,4.33,3,PASS
