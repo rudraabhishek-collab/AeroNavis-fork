@@ -11,7 +11,7 @@ class SarvamProxyUnitTests(unittest.TestCase):
         self.assertEqual(len(SUPPORTED_LANGUAGES), 11)
         self.assertIn("hi-IN", SUPPORTED_LANGUAGES)
         self.assertIn("en-IN", SUPPORTED_LANGUAGES)
-        self.assertEqual(SUPPORTED_LANGUAGES["od-IN"].bulbul_code, "or-IN")
+        self.assertEqual(SUPPORTED_LANGUAGES["od-IN"].bulbul_code, "od-IN")
 
     def test_env_example_contains_placeholder_only(self) -> None:
         env_path = os.path.join(os.path.dirname(__file__), ".env.example")

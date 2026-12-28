@@ -45,7 +45,7 @@ All three Sarvam models share the 11-language set defined in [languages.py](../.
 - `kn-IN` (Kannada)
 - `ml-IN` (Malayalam)
 - `mr-IN` (Marathi)
-- `od-IN` (Odia — maps to `or-IN` for Bulbul TTS)
+- `od-IN` (Odia for all three REST endpoints)
 - `pa-IN` (Punjabi)
 - `ta-IN` (Tamil)
 - `te-IN` (Telugu)

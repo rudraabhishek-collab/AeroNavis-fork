@@ -14,7 +14,7 @@ This document describes the FastAPI proxy endpoints implemented in [app.py](../.
 
 `GET /api/v1/voice/languages`
 
-Returns the 11 supported languages and default Bulbul speaker (`shubh`).
+Returns the 11 supported languages and default Bulbul speaker (`shubh_enhi_ads`).
 
 **Response (`200 OK`):**
 ```json
@@ -23,7 +23,7 @@ Returns the 11 supported languages and default Bulbul speaker (`shubh`).
     {
       "code": "en-IN",
       "name": "English (India)",
-      "default_speaker": "shubh"
+      "default_speaker": "shubh_enhi_ads"
     }
   ]
 }
@@ -85,25 +85,25 @@ Proxies JSON translation requests to upstream `POST {SARVAM_BASE_URL}/translate`
 
 `POST /api/v1/voice/synthesize`
 
-Proxies JSON TTS requests to upstream `POST {SARVAM_BASE_URL}/text-to-speech` with `model="bulbul:v4-flash"`.
+Proxies JSON TTS requests to upstream `POST {SARVAM_BASE_URL}/text-to-speech` with `model="bulbul:v4-flash"`. The proxy maps the client’s `target_language_code` to upstream `language_code` and requests 16 kHz WAV. Legacy `shubh` selects the v4 default. See the [compatibility checks](SARVAM_COMPATIBILITY.md).
 
 **Request Body:**
 ```json
 {
   "text": "200 मीटर बाद बाएं मुड़ें",
   "target_language_code": "hi-IN",
-  "speaker": "shubh"
+  "speaker": "shubh_enhi_ads"
 }
 ```
 
 - `text`: 1 to 500 characters
-- `speaker`: Optional; defaults to the language's `default_speaker` (`shubh`)
+- `speaker`: Optional; defaults to the language's `default_speaker` (`shubh_enhi_ads`)
 
 **Response (`200 OK`):**
 ```json
 {
   "audios": ["<base64-audio>"],
   "language_code": "hi-IN",
-  "speaker": "shubh"
+  "speaker": "shubh_enhi_ads"
 }
 ```
