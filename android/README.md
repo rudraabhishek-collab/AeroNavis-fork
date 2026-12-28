@@ -1,6 +1,6 @@
 # AeroNavis for Android
 
-The Compose shell opens without requesting location or starting a service. Debug builds include a sample preview for the [permission and trip service walkthrough](TRIP_SERVICE.md). It follows the [trip contract](../docs/contracts/trip/README.md). Region installation, routing and live guidance remain future work.
+The Compose shell opens without requesting location or starting a service. Debug builds include a sample preview for the [permission and trip service walkthrough](TRIP_SERVICE.md). It follows the [trip contract](../docs/contracts/trip/README.md). The [debug region manager](feature/region-manager/README.md) installs synthetic local packs and displays a labelled offline map. Production region distribution, routing and live guidance remain future work.
 
 ## Build from a clean checkout
 

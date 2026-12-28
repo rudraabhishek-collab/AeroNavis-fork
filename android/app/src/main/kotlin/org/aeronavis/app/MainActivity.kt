@@ -110,10 +110,14 @@ class MainActivity : ComponentActivity() {
                     val trip by trips.state.collectAsState()
                     when (trip.phase) {
                         Phase.BROWSE -> {
-                            Text(stringResource(R.string.no_region), style = MaterialTheme.typography.headlineMedium)
-                            Text(stringResource(R.string.region_hint))
                             if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                                Button(onClick = {
+                                    startActivity(Intent().setClassName(this@MainActivity, "$packageName.RegionActivity"))
+                                }) { Text("Manage offline maps") }
                                 Button(onClick = trips::preview) { Text(stringResource(R.string.preview)) }
+                            } else {
+                                Text(stringResource(R.string.no_region), style = MaterialTheme.typography.headlineMedium)
+                                Text(stringResource(R.string.region_hint))
                             }
                         }
                         Phase.PREVIEW -> Preview(trip.failed)
