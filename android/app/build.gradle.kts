@@ -21,10 +21,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    sourceSets.getByName("debug") {
+        kotlin.srcDir("../feature/region-manager/src/ui/kotlin")
+        assets.srcDir("../feature/region-manager/demo")
+    }
     buildFeatures { compose = true }
 }
 
 dependencies {
+    debugImplementation(project(":feature:region-manager"))
     val composeBom = platform("androidx.compose:compose-bom:2025.08.01")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
