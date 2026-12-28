@@ -21,6 +21,9 @@ class VehicleYawVerifier(
     private var yawOffsetRad: Double? = null
 
     fun process(sample: MotionSample): MotionAlignmentResult {
+        require(sample.accelHorizPhoneMps2.size >= 2) {
+            "accelHorizPhoneMps2 must contain at least 2 elements [ax, ay]"
+        }
         // 1. Detect mid-trip mount slip or phone handling
         if (sample.gravityTiltDeltaRad > maxTiltSlipRad) {
             state = MotionAlignmentState.INVALIDATED_SLIP

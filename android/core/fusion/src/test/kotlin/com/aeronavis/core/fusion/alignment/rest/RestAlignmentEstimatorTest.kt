@@ -3,6 +3,7 @@ package com.aeronavis.core.fusion.alignment.rest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
