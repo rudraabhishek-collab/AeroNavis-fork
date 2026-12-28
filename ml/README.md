@@ -9,6 +9,8 @@ Optional PyTorch TCN motion-assistance experiments, held-out evaluation, and Lit
   - `scripts/` — Training, replay evaluation, and LiteRT export entry points
   - `tests/` — Unit tests using small synthetic fixtures only (no large datasets in Git)
 
+For #22, see [mounted IMU windows](src/data/windows/README.md) for causal sampling, training-only normalization and the shared Android fixture.
+
 For independent scoring, see [IMU and reference clock alignment](src/data/sync/README.md) for the private export command, validity masks and synthetic results.
 
 See [docs/TRD.md](../docs/TRD.md) §4, [docs/RESEARCH_FEASIBILITY_RISKS.md](../docs/RESEARCH_FEASIBILITY_RISKS.md), and [CONTRIBUTING.md](../CONTRIBUTING.md) §12.
