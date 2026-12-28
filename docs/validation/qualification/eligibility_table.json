@@ -1,0 +1,44 @@
+{
+  "schema_version": "1.0.0",
+  "issue": "#60",
+  "overall_decision": "HOLD",
+  "blocking_inputs": [
+    "#58 (HOLD_PENDING_DEVICE_RUN)",
+    "#59 (PENDING_PHYSICAL_DRIVES)"
+  ],
+  "targets": {
+    "routine_recovery_p95_max_m": 2.0,
+    "outage_60s_relative_max_ratio": 0.05,
+    "outage_60s_absolute_max_m": 20.0,
+    "short_or_stationary_p95_max_m": 5.0,
+    "containment_lower_bound_min": 0.95,
+    "healthy_availability_min": 0.95,
+    "early_outage_availability_min": 0.90
+  },
+  "tiers": [
+    {
+      "device_tier": "api29_entry_tier",
+      "conditions": ["open_sky", "urban_tunnel", "urban_fork"],
+      "sample_count": 0,
+      "trip_count": 0,
+      "max_qualified_horizon_s": 0,
+      "status": "HOLD_INSUFFICIENT_EVIDENCE"
+    },
+    {
+      "device_tier": "mid_tier_android",
+      "conditions": ["open_sky", "urban_tunnel", "urban_fork"],
+      "sample_count": 0,
+      "trip_count": 0,
+      "max_qualified_horizon_s": 0,
+      "status": "HOLD_INSUFFICIENT_EVIDENCE"
+    },
+    {
+      "device_tier": "flagship_android",
+      "conditions": ["open_sky", "urban_tunnel", "urban_fork"],
+      "sample_count": 0,
+      "trip_count": 0,
+      "max_qualified_horizon_s": 0,
+      "status": "HOLD_INSUFFICIENT_EVIDENCE"
+    }
+  ]
+}
