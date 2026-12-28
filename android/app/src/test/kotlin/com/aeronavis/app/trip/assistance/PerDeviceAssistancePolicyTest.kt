@@ -21,6 +21,17 @@ class PerDeviceAssistancePolicyTest {
     )
 
     @Test
+    fun `unsupported tier without a model stays on baseline`() {
+        val input = healthyInput().copy(deviceSupported = false, modelFilePresent = false)
+        for (promoted in listOf(false, true)) {
+            val result = policy.evaluate(input.copy(promotedCandidateExists = promoted))
+            assertEquals(AssistanceMode.BASELINE_ONLY, result.mode)
+            assertEquals(if (promoted) AssistanceReasonCode.UNSUPPORTED_DEVICE
+                else AssistanceReasonCode.NO_PROMOTED_CANDIDATE, result.reasonCode)
+        }
+    }
+
+    @Test
     fun `unsupported device, missing file, and corrupt model fall back to baseline`() {
         assertEquals(AssistanceReasonCode.UNSUPPORTED_DEVICE, policy.evaluate(healthyInput().copy(deviceSupported = false)).reasonCode)
         assertEquals(AssistanceReasonCode.MISSING_ARTIFACT, policy.evaluate(healthyInput().copy(modelFilePresent = false)).reasonCode)
