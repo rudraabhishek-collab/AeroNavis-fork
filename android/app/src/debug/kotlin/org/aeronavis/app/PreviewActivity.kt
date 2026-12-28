@@ -6,11 +6,6 @@ import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Button
-import androidx.compose.material3.Text
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ensureActive
@@ -67,14 +62,7 @@ class PreviewActivity : ComponentActivity() {
                 val trip by trips.state.collectAsState()
                 val journey = trip.journey
                 if (journey != null) {
-                    val live by journey.collectAsState()
-                    Column(Modifier.safeDrawingPadding().padding(24.dp)) {
-                        Text("Synthetic trip test · Do not use for driving")
-                        Text(live.stage.name)
-                        live.reason?.let { Text(it.name) }
-                        Text(state.credits)
-                        Button(onClick = { trips.stop(live.tripId) }) { Text("Stop") }
-                    }
+                    ActiveDrive(journey)
                 } else PreviewScreen(state) { action ->
                     when (action) {
                         PreviewAction.Back -> finish()

@@ -5,6 +5,8 @@ import com.aeronavis.core.maps.router.*
 import com.aeronavis.core.navigation.matching.RoadSegmentCandidate
 import com.google.gson.JsonParser
 import org.aeronavis.app.trip.coordinator.*
+import org.aeronavis.driving.GroundPoint
+import org.aeronavis.driving.LocalDiagram
 import org.aeronavis.maps.search.Point
 import org.aeronavis.preview.*
 import org.aeronavis.storage.regions.Snapshot
@@ -18,6 +20,7 @@ internal class PilotGraph(private val snapshot: Snapshot) {
     private val graph = directory.resolve("routing/car_graph.json")
     private val pack = PackId(snapshot.region, snapshot.version, snapshot.manifestDigest)
     val points: Map<String, Point>
+    private val diagram: LocalDiagram
     private val router: LocalCarRouter
     private val origin: EnuOrigin
 
@@ -50,6 +53,11 @@ internal class PilotGraph(private val snapshot: Snapshot) {
             val (a, b, c) = it.asJsonArray.map { node -> node.asString }
             "$a->$b" to "$b->$c"
         }.toSet()
+        diagram = LocalDiagram(points.mapValues { (_, p) ->
+            val xy = localPosition(origin, p.latitude, p.longitude)
+            GroundPoint(xy[0], xy[1])
+        }, edges.map { it.from to it.to }, "Test only · Do not drive\n" +
+            directory.resolve("ATTRIBUTION.txt").readText().trim())
         router = LocalCarRouter(points.keys, edges, banned)
     }
 
@@ -73,11 +81,10 @@ internal class PilotGraph(private val snapshot: Snapshot) {
             start.manifestDigest != pack.digest || destination.manifestDigest != pack.digest ||
             route.geometryNodes.size < 2 || route.geometryNodes.first() != start.nodeId ||
             route.geometryNodes.last() != end || end !in points) return null
-        val nodes = points.mapValues { (_, point) -> localPosition(origin, point.latitude, point.longitude) }
-        return LivePlan(pack, requestId, end, origin, candidates = { pose ->
+        return LivePlan(pack, requestId, end, origin, diagram, candidates = { pose ->
             val position = requireNotNull(pose.positionEnu)
-            nodes.map { (node, xy) ->
-                RoadSegmentCandidate(node, hypot(xy[0] - position[0], xy[1] - position[1]),
+            diagram.nodes.map { (node, xy) ->
+                RoadSegmentCandidate(node, hypot(xy.east - position[0], xy.north - position[1]),
                     headingDiffRad = 0.0, reachableFromPrevious = true, isOneWayCompatible = true)
             }
         }, calculate = { ticket ->

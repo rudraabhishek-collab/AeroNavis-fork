@@ -95,6 +95,12 @@ class MainActivity : ComponentActivity() {
                 onSurface = Color(0xFF0F172A),
             ),
         ) {
+            val trip by trips.state.collectAsState()
+            val journey = trip.journey
+            if (journey != null) {
+                ActiveDrive(journey)
+                return@MaterialTheme
+            }
             Surface(Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier.safeDrawingPadding()
@@ -107,7 +113,6 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    val trip by trips.state.collectAsState()
                     when (trip.phase) {
                         Phase.BROWSE -> {
                             if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {

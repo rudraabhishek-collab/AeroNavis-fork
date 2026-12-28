@@ -21,6 +21,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    sourceSets.getByName("main") { kotlin.srcDir("../feature/driving/src/ui/kotlin") }
     sourceSets.getByName("debug") {
         kotlin.srcDir("../feature/region-manager/src/ui/kotlin")
         kotlin.srcDir("../feature/preview/src/ui/kotlin")
@@ -33,6 +34,7 @@ dependencies {
     implementation(project(":core:sensors"))
     implementation(project(":core:fusion"))
     implementation(project(":core:navigation"))
+    implementation(project(":feature:driving"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     debugImplementation(project(":feature:region-manager"))
     debugImplementation(project(":feature:preview"))

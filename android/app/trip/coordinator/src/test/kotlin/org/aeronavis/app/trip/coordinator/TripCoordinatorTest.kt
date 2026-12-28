@@ -4,6 +4,8 @@ import androidx.room.Room
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.aeronavis.app.*
+import org.aeronavis.driving.Condition
+import org.aeronavis.driving.Marker
 import org.aeronavis.maps.search.LocalSearch
 import org.aeronavis.preview.*
 import org.aeronavis.regions.LocalMap
@@ -112,6 +114,22 @@ class TripCoordinatorTest {
         val active = state.first { it.stage == Stage.GUIDING }
         assertEquals(listOf("C", "A"), active.route!!.geometryNodes)
         assertNotNull(active.instruction)
+        val driving = active.drivingView(clock)
+        assertEquals(Condition.GOOD, driving.condition)
+        assertEquals(Marker.LIVE, driving.marker)
+        assertNotNull(driving.distance)
+        assertTrue(driving.map.credits.contains("ODbL"))
+        trips.location(id, Access.READY, clock + 1, 0.0, 0.0, 30.0)
+        // Reject an observation from the future even when its accuracy is poor.
+        assertEquals(Condition.LOST, state.value.drivingView(clock).condition)
+        clock += 1_000_000_000L
+        trips.location(id, Access.READY, clock, 0.0, 0.0, 30.0)
+        val weak = state.value.drivingView(clock)
+        assertEquals(Condition.WEAK, weak.condition)
+        assertEquals(driving.point, weak.point)
+        assertNull(weak.distance)
+        repeat(3) { fix("C") }
+        assertEquals(Condition.GOOD, state.value.drivingView(clock).condition)
         fix("D")
         assertNull(state.value.instruction)
         fix("D", 0)
@@ -132,6 +150,10 @@ class TripCoordinatorTest {
         clock += 3_000_000_000L
         trips.tick(id)
         assertEquals(Pause.POSITION, state.value.reason)
+        val paused = state.value.drivingView(clock)
+        assertEquals(Marker.LAST, paused.marker)
+        assertNull(paused.distance)
+        assertEquals("Last fix 3s ago", paused.detail)
         repeat(2) { fix("C") }
         assertNull(state.value.instruction)
         fix("C")
