@@ -1,6 +1,12 @@
 package org.aeronavis.app.trip.coordinator
 
 import androidx.room.Room
+import com.aeronavis.core.voice.InstructionTranslator
+import com.aeronavis.core.voice.VoiceLanguage
+import com.aeronavis.core.voice.VoiceNavigationCoordinator
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.aeronavis.app.*
@@ -290,5 +296,86 @@ class TripCoordinatorTest {
         assertEquals(Pause.POSITION, owner.state.value.reason)
         assertNull(owner.state.value.route)
         owner.stop {}
+    }
+    @Test fun translatedCueTracksConnectivityAndRouteWithoutChangingRouting() = journey { plan ->
+        var online = true
+        var networkError = false
+        val calls = AtomicInteger()
+        val translator = InstructionTranslator { text, language ->
+            calls.incrementAndGet()
+            if (language == VoiceLanguage.HI_IN) "अनुवाद $text" else null
+        }
+        val config = TripTranslation(VoiceNavigationCoordinator(null, translator = translator),
+            VoiceLanguage.HI_IN) {
+            if (networkError) throw SecurityException()
+            online
+        }
+        val owner = TripCoordinator("trip", plan.copy(translation = config), control, { clock }, { true })
+        try {
+            owner.observe("C")
+            val translated = owner.state.first { it.translation != null }
+            assertEquals("अनुवाद ${translated.instruction}", translated.drivingView(clock).title)
+            owner.observe("C", 1)
+            assertEquals(translated.translation, owner.state.value.translation)
+            online = false
+            owner.tick()
+            val offline = owner.state.value
+            assertNull(offline.translation)
+            assertEquals(translated.instruction, offline.drivingView(clock).title)
+            assertEquals(translated.route, offline.route)
+            online = true
+            owner.tick()
+            owner.state.first { it.translation != null }
+            assertEquals(1, calls.get())
+            owner.observe("D", 1)
+            assertNull(owner.state.value.translation)
+            assertEquals(Condition.OFF_ROUTE, owner.state.value.drivingView(clock).condition)
+            owner.observe("D", 2)
+            val rerouted = owner.state.first { it.translation != null }
+            assertNotEquals(translated.route, rerouted.route)
+            assertEquals("अनुवाद ${rerouted.instruction}", rerouted.drivingView(clock).title)
+            assertEquals(2, calls.get())
+            networkError = true
+            owner.tick()
+            assertEquals(rerouted.instruction, owner.state.value.drivingView(clock).title)
+        } finally {
+            owner.stop {}
+        }
+    }
+
+    @Test fun lateTranslationCannotReviveAPausedInstruction() = journey { plan ->
+        val started = CompletableDeferred<Unit>()
+        val finish = CountDownLatch(1)
+        val returned = CompletableDeferred<Unit>()
+        val translator = InstructionTranslator { _, _ ->
+            started.complete(Unit)
+            try {
+                finish.await(3, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                // Simulate a client that returns a value despite cancellation.
+            }
+            returned.complete(Unit)
+            "पुराना निर्देश"
+        }
+        val config = TripTranslation(VoiceNavigationCoordinator(null, translator = translator),
+            VoiceLanguage.HI_IN) { true }
+        val owner = TripCoordinator("trip", plan.copy(translation = config), control, { clock }, { true })
+        try {
+            owner.observe("C")
+            started.await()
+            val active = owner.state.value
+            assertEquals(active.instruction, active.drivingView(clock).title)
+            clock += 3_000_000_000L
+            owner.tick()
+            finish.countDown()
+            returned.await()
+            yield()
+            assertEquals(Stage.PAUSED, owner.state.value.stage)
+            assertNull(owner.state.value.translation)
+            assertNull(owner.state.value.instruction)
+        } finally {
+            finish.countDown()
+            owner.stop {}
+        }
     }
 }

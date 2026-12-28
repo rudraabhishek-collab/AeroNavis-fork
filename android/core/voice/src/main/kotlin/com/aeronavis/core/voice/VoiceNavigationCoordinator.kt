@@ -8,9 +8,10 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class VoiceNavigationCoordinator(
     private val gateway: SarvamVoiceGateway?,
-    private val nativeTtsAvailable: Boolean = true
+    private val nativeTtsAvailable: Boolean = true,
+    private val translator: InstructionTranslator? = gateway
 ) {
-    private val translationCache = ConcurrentHashMap<Pair<String, VoiceLanguage>, String>()
+    private val translationCache = ConcurrentHashMap<Pair<String, VoiceLanguage>, String?>()
     private var lastAnnouncedStepId: String? = null
     var isMuted: Boolean = false
 
@@ -19,22 +20,23 @@ class VoiceNavigationCoordinator(
         targetLanguage: VoiceLanguage,
         isOnline: Boolean
     ): TranslationResult {
-        if (targetLanguage == VoiceLanguage.EN_IN || !isOnline || gateway == null) {
-            return TranslationResult(originalText, originalText, targetLanguage, usedFallback = targetLanguage != VoiceLanguage.EN_IN)
-        }
+        val english = targetLanguage == VoiceLanguage.EN_IN
+        val original = TranslationResult(originalText, originalText, targetLanguage, usedFallback = !english)
+        if (english || !isOnline || translator == null || originalText.isBlank() ||
+            originalText.codePointCount(0, originalText.length) > 1000) return original
 
-        val cacheKey = originalText to targetLanguage
-        translationCache[cacheKey]?.let { cached ->
-            return TranslationResult(originalText, cached, targetLanguage, usedFallback = false)
-        }
-
-        val translated = runCatching { gateway?.translate(originalText, targetLanguage) }.getOrNull()
-        return if (!translated.isNullOrBlank()) {
-            translationCache[cacheKey] = translated
-            TranslationResult(originalText, translated, targetLanguage, usedFallback = false)
-        } else {
-            TranslationResult(originalText, originalText, targetLanguage, usedFallback = true)
-        }
+        // Coalesce simultaneous requests. A null result leaves the key available for a retry.
+        val translated = try {
+            translationCache.computeIfAbsent(originalText to targetLanguage) {
+                translator.translate(originalText, targetLanguage)?.trim()
+                    ?.takeIf { it.isNotEmpty() && it != originalText.trim() }
+            }
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return original
+        return TranslationResult(originalText, translated, targetLanguage, usedFallback = false)
     }
 
     fun prepareAnnouncement(

@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.aeronavis.app.trip.estimator.*
 import org.aeronavis.driving.*
+import com.aeronavis.core.voice.VoiceLanguage
+import com.aeronavis.core.voice.VoiceNavigationCoordinator
+import com.aeronavis.core.voice.TranslationResult
 import kotlin.math.cos
 
 internal data class PackId(val region: String, val version: String, val digest: String)
@@ -24,6 +27,7 @@ internal data class Journey(
     val pending: Long? = null,
     val route: RouteResult? = null,
     val instruction: String? = null,
+    val translation: TranslationResult? = null,
     val reason: Pause? = null,
     val diagram: LocalDiagram,
     val lastFix: ReliableFix? = null,
@@ -49,13 +53,25 @@ internal data class Journey(
             }
         }
         return DriveFrame(condition, diagram, route?.geometryNodes.orEmpty(), lastFix,
-            instruction, nextDistanceM).present(nowNs, QualityConfig().outageTimeoutNs)
+            translation?.translatedText ?: instruction, nextDistanceM).present(nowNs, QualityConfig().outageTimeoutNs)
     }
 }
 
 internal enum class Purpose { LIVE_START, REROUTE }
 internal data class Ticket(val pack: PackId, val request: RouteRequest, val poseNs: Long, val purpose: Purpose)
 internal data class Reply(val pack: PackId, val route: RouteResult)
+
+internal class TripTranslation(
+    val coordinator: VoiceNavigationCoordinator,
+    val language: VoiceLanguage,
+    private val online: () -> Boolean
+) {
+    fun isOnline() = try {
+        online()
+    } catch (_: RuntimeException) {
+        false
+    }
+}
 
 /** Acquired at explicit Start. The service holds this snapshot until all workers exit. */
 internal data class LivePlan(
@@ -67,6 +83,7 @@ internal data class LivePlan(
     val candidates: (PublishedPose) -> List<RoadSegmentCandidate>,
     val calculate: suspend (Ticket) -> Reply,
     val healthy: () -> Boolean,
+    val translation: TripTranslation? = null,
     val release: suspend () -> Unit
 )
 
@@ -90,6 +107,9 @@ internal class TripCoordinator(
     private var sequence = plan.previewId
     private var pending: Ticket? = null
     private var work: Job? = null
+    private var translating: Job? = null
+    private var cue: Cue? = null
+    private data class Cue(val request: Long, val index: Int, val text: String)
     private val startedAt = now()
     private var lastObservation = -1L
     private var road: String? = null
@@ -146,7 +166,9 @@ internal class TripCoordinator(
         val index = route.geometryNodes.indexOf(node)
         if (index < progress) {
             // No old cue may survive even the first suspected departure.
-            mutable.value = current.copy(stage = Stage.PAUSED, reason = Pause.OFF_ROUTE, instruction = null, nextDistanceM = null)
+            cancelTranslation()
+            mutable.value = current.copy(stage = Stage.PAUSED, reason = Pause.OFF_ROUTE,
+                instruction = null, translation = null, nextDistanceM = null)
             if (policy.permitsReroute(true, consecutive)) dispatch(node, time, Purpose.REROUTE)
             return
         }
@@ -166,15 +188,51 @@ internal class TripCoordinator(
             candidateManeuvers = listOfNotNull(instruction), networkAvailable = false
         ))
         val arrived = index == route.geometryNodes.lastIndex
+        val next = decision.instructionToShow?.takeIf { !arrived && decision.mode == GuidanceMode.ACTIVE }
+            ?.let { Cue(route.requestId, index, it) }
+        if (next != cue) cancelTranslation()
         mutable.value = current.copy(
+            translation = current.translation.takeIf { next != null && next == cue },
             nextDistanceM = route.maneuvers.getOrNull(index)?.distanceM,
             stage = when {
                 arrived -> Stage.ARRIVED
                 decision.mode == GuidanceMode.ACTIVE -> Stage.GUIDING
                 else -> Stage.PAUSED
             },
-            route = route, instruction = decision.instructionToShow, pending = null, reason = null
+            route = route, instruction = next?.text, pending = null, reason = null
         )
+        refreshTranslation()
+    }
+
+    private fun cancelTranslation() {
+        cue = null
+        translating?.cancel()
+        translating = null
+    }
+
+    // English is already visible. Only replace the current policy-approved cue.
+    private fun refreshTranslation() {
+        val config = plan.translation ?: return
+        val live = mutable.value
+        if (live.stage != Stage.GUIDING) return
+        val next = Cue(live.route?.requestId ?: return, progress, live.instruction ?: return)
+        if (!config.isOnline()) {
+            cancelTranslation()
+            if (live.translation != null) mutable.value = live.copy(translation = null)
+            return
+        }
+        if (cue == next) return
+        cue = next
+        translating = scope.launch {
+            val result = runInterruptible(Dispatchers.IO) {
+                config.coordinator.translateInstruction(next.text, config.language, isOnline = true)
+            }
+            val current = mutable.value
+            if (result.usedFallback || stopped || cue != next || current.stage != Stage.GUIDING ||
+                current.route?.requestId != next.request || current.instruction != next.text ||
+                !authorized() || !fresh(lastObservation) || !plan.healthy() || !config.isOnline()) return@launch
+            mutable.value = current.copy(translation = result)
+        }
     }
 
     private fun dispatch(node: String, time: Long, purpose: Purpose) {
@@ -225,7 +283,8 @@ internal class TripCoordinator(
         if (stopped || mutable.value.stage == Stage.ARRIVED) return
         if (!plan.healthy()) return pause(Pause.REGION)
         if (!authorized() || lastObservation >= 0 && !fresh(lastObservation) ||
-            pending?.let { !fresh(it.poseNs) } == true) pause(Pause.POSITION)
+            pending?.let { !fresh(it.poseNs) } == true) return pause(Pause.POSITION)
+        refreshTranslation()
     }
 
     private fun cancelPending() {
@@ -235,10 +294,12 @@ internal class TripCoordinator(
     }
 
     private fun pause(reason: Pause) {
+        cancelTranslation()
         cancelPending()
         consecutive = 0
         road = null
-        mutable.value = mutable.value.copy(stage = Stage.PAUSED, pending = null, instruction = null, nextDistanceM = null,
+        mutable.value = mutable.value.copy(
+            stage = Stage.PAUSED, pending = null, instruction = null, translation = null, nextDistanceM = null,
             route = if (reason == Pause.NO_ROUTE || reason == Pause.REGION) null else mutable.value.route,
             reason = reason)
     }
@@ -248,6 +309,7 @@ internal class TripCoordinator(
         stopped = true
         mutable.value = Journey(id, plan.pack, Stage.STOPPED, diagram = plan.diagram)
         cancelPending()
+        cancelTranslation()
         workers.cancel()
         estimator = null
         try { detach() } finally {

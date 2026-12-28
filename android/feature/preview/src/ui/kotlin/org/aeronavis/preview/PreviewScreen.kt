@@ -49,7 +49,11 @@ private val surfaceBg = Color(0xfff5f8fa)
 private val rounded = RoundedCornerShape(14.dp)
 
 @Composable
-fun PreviewScreen(state: PreviewState, act: (PreviewAction) -> Unit) {
+fun PreviewScreen(
+    state: PreviewState,
+    beforeStart: @Composable () -> Unit = {},
+    act: (PreviewAction) -> Unit
+) {
     Surface(Modifier.fillMaxSize(), color = surfaceBg, contentColor = ink) {
         BoxWithConstraints(Modifier.safeDrawingPadding()) {
             val wide = maxWidth > maxHeight && maxWidth >= 680.dp
@@ -71,6 +75,7 @@ fun PreviewScreen(state: PreviewState, act: (PreviewAction) -> Unit) {
                     SearchBlock(state, act)
                 }
                 state.route?.let { RouteCard(it) }
+                beforeStart()
                 ActionButtons(state, act)
                 if (state.route != null) {
                     SearchBlock(state, act)

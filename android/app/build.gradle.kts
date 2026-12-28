@@ -27,10 +27,21 @@ android {
         kotlin.srcDir("../feature/preview/src/ui/kotlin")
         assets.srcDir("../feature/region-manager/demo")
     }
-    buildFeatures { compose = true }
+    buildTypes.named("debug") {
+        val origin = providers.gradleProperty("voiceProxyOrigin").orNull.orEmpty()
+        require(origin.isEmpty() || origin.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?"))) {
+            "voiceProxyOrigin must be a bare HTTPS origin without credentials"
+        }
+        buildConfigField("String", "VOICE_PROXY_ORIGIN", "\"$origin\"")
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 dependencies {
+    implementation(project(":core:voice"))
     implementation(project(":core:sensors"))
     implementation(project(":core:fusion"))
     implementation(project(":core:navigation"))
