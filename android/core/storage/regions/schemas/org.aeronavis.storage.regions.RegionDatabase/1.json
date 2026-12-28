@@ -1,0 +1,194 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "f4f3dd727bbae776716e9e623e64700f",
+    "entities": [
+      {
+        "tableName": "region_version",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`region_id` TEXT NOT NULL, `version` TEXT NOT NULL, `release_seq` INTEGER NOT NULL, `bytes` INTEGER NOT NULL, `relative_path` TEXT NOT NULL, `coverage_path` TEXT NOT NULL, `source_date` TEXT NOT NULL, `graph_format` TEXT NOT NULL, `manifest_digest` TEXT NOT NULL, `state` TEXT NOT NULL, `verified_at_ms` INTEGER NOT NULL, `created_at_ms` INTEGER NOT NULL, `updated_at_ms` INTEGER NOT NULL, PRIMARY KEY(`region_id`, `version`))",
+        "fields": [
+          {
+            "fieldPath": "region_id",
+            "columnName": "region_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "version",
+            "columnName": "version",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "release_seq",
+            "columnName": "release_seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bytes",
+            "columnName": "bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "relative_path",
+            "columnName": "relative_path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "coverage_path",
+            "columnName": "coverage_path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source_date",
+            "columnName": "source_date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "graph_format",
+            "columnName": "graph_format",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "manifest_digest",
+            "columnName": "manifest_digest",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "verified_at_ms",
+            "columnName": "verified_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "created_at_ms",
+            "columnName": "created_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updated_at_ms",
+            "columnName": "updated_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "region_id",
+            "version"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_region_version_relative_path",
+            "unique": true,
+            "columnNames": [
+              "relative_path"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_region_version_relative_path` ON `${TABLE_NAME}` (`relative_path`)"
+          },
+          {
+            "name": "index_region_version_region_id_release_seq",
+            "unique": true,
+            "columnNames": [
+              "region_id",
+              "release_seq"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_region_version_region_id_release_seq` ON `${TABLE_NAME}` (`region_id`, `release_seq`)"
+          }
+        ]
+      },
+      {
+        "tableName": "active_region",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`region_id` TEXT NOT NULL, `version` TEXT NOT NULL, `max_release_seq` INTEGER NOT NULL, `created_at_ms` INTEGER NOT NULL, `updated_at_ms` INTEGER NOT NULL, PRIMARY KEY(`region_id`), FOREIGN KEY(`region_id`, `version`) REFERENCES `region_version`(`region_id`, `version`) ON UPDATE RESTRICT ON DELETE RESTRICT )",
+        "fields": [
+          {
+            "fieldPath": "region_id",
+            "columnName": "region_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "version",
+            "columnName": "version",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "max_release_seq",
+            "columnName": "max_release_seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "created_at_ms",
+            "columnName": "created_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updated_at_ms",
+            "columnName": "updated_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "region_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_active_region_region_id_version",
+            "unique": false,
+            "columnNames": [
+              "region_id",
+              "version"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_active_region_region_id_version` ON `${TABLE_NAME}` (`region_id`, `version`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "region_version",
+            "onDelete": "RESTRICT",
+            "onUpdate": "RESTRICT",
+            "columns": [
+              "region_id",
+              "version"
+            ],
+            "referencedColumns": [
+              "region_id",
+              "version"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f4f3dd727bbae776716e9e623e64700f')"
+    ]
+  }
+}
