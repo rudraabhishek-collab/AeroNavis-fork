@@ -9,7 +9,7 @@ import httpx
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from .languages import SUPPORTED_LANGUAGES
+from .languages import BULBUL_MODEL, MAYURA_MODEL, SAARAS_MODEL, SUPPORTED_LANGUAGES, WAV_RATE_HZ
 
 SARVAM_BASE_URL = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai").rstrip("/")
 SARVAM_TIMEOUT_SEC = float(os.getenv("SARVAM_TIMEOUT_SEC", "15"))
@@ -17,6 +17,10 @@ MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(5 * 1024 * 1024)))
 ALLOWED_AUDIO_TYPES = {"audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "audio/ogg", "audio/webm"}
 
 app = FastAPI(title="AeroNavis Sarvam Voice Proxy", version="1.0.0")
+
+
+def _upstream_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=SARVAM_TIMEOUT_SEC)
 
 
 def _get_api_key() -> str:
@@ -67,11 +71,11 @@ async def transcribe_audio(
 
     lang = SUPPORTED_LANGUAGES[language_code]
     try:
-        async with httpx.AsyncClient(timeout=SARVAM_TIMEOUT_SEC) as client:
+        async with _upstream_client() as client:
             resp = await client.post(
                 f"{SARVAM_BASE_URL}/speech-to-text",
                 headers={"api-subscription-key": api_key},
-                data={"model": "saaras:v4", "language_code": lang.saaras_code},
+                data={"model": SAARAS_MODEL, "language_code": lang.saaras_code},
                 files={"file": (file.filename or "audio.wav", audio_bytes, file.content_type or "audio/wav")},
             )
     except httpx.TimeoutException:
@@ -96,19 +100,22 @@ async def translate_text(req: TranslateRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Unsupported target_language_code")
 
     target = SUPPORTED_LANGUAGES[req.target_language_code]
+    source = SUPPORTED_LANGUAGES.get(req.source_language_code)
+    if source is None and req.source_language_code != "auto":
+        raise HTTPException(status_code=400, detail="Unsupported source_language_code")
     if req.source_language_code == req.target_language_code:
         return {"translated_text": req.text, "original_text": req.text}
 
     try:
-        async with httpx.AsyncClient(timeout=SARVAM_TIMEOUT_SEC) as client:
+        async with _upstream_client() as client:
             resp = await client.post(
                 f"{SARVAM_BASE_URL}/translate",
                 headers={"api-subscription-key": api_key},
                 json={
                     "input": req.text,
-                    "source_language_code": req.source_language_code,
+                    "source_language_code": source.mayura_code if source else "auto",
                     "target_language_code": target.mayura_code,
-                    "model": "mayura:v1",
+                    "model": MAYURA_MODEL,
                 },
             )
     except httpx.TimeoutException:
@@ -133,17 +140,20 @@ async def synthesize_speech(req: SynthesizeRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Unsupported target_language_code")
 
     target = SUPPORTED_LANGUAGES[req.target_language_code]
-    speaker = req.speaker or target.default_speaker
+    # Older clients explicitly sent the previous model's default.
+    speaker = target.default_speaker if req.speaker in (None, "", "shubh") else req.speaker
     try:
-        async with httpx.AsyncClient(timeout=SARVAM_TIMEOUT_SEC) as client:
+        async with _upstream_client() as client:
             resp = await client.post(
                 f"{SARVAM_BASE_URL}/text-to-speech",
                 headers={"api-subscription-key": api_key},
                 json={
                     "text": req.text,
-                    "target_language_code": target.bulbul_code,
+                    "language_code": target.bulbul_code,
                     "speaker": speaker,
-                    "model": "bulbul:v4-flash",
+                    "model": BULBUL_MODEL,
+                    "output_audio_codec": "wav",
+                    "speech_sample_rate": WAV_RATE_HZ,
                 },
             )
     except httpx.TimeoutException:
