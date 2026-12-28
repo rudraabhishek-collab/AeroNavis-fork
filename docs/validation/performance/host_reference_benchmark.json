@@ -1,0 +1,43 @@
+{
+  "environment": "HOST_REFERENCE_ONLY_NOT_ANDROID_RELEASE",
+  "python": "3.15.2",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "notes": "These measurements exercise repo algorithms on macOS host CPU only. They do NOT certify Android release-build tiers, 20 km urban routing, or 30-minute drive trials.",
+  "synthetic_pilot_routing_ms": {
+    "count": 50,
+    "min": 0.0016,
+    "p50": 0.0017,
+    "p95": 0.0027,
+    "p99": 0.0123,
+    "max": 0.0123,
+    "mean": 0.002
+  },
+  "source_numpy_tcn_window_ms": {
+    "count": 50,
+    "min": 0.3982,
+    "p50": 0.4108,
+    "p95": 0.5256,
+    "p99": 0.7834,
+    "max": 0.7834,
+    "mean": 0.4264
+  },
+  "litert_host_reference_from_issue_40": {
+    "float32_host_latency_ms": {
+      "scope": "host_cpu_reference_only_not_android_tier",
+      "threads": 1,
+      "cold_init_ms": 3.3957,
+      "p50_ms": 0.0483,
+      "p95_ms": 0.0505,
+      "max_ms": 0.0586
+    },
+    "int8_host_latency_ms": {
+      "scope": "host_cpu_reference_only_not_android_tier",
+      "threads": 1,
+      "cold_init_ms": 0.3733,
+      "p50_ms": 0.0362,
+      "p95_ms": 0.0542,
+      "max_ms": 0.0659
+    },
+    "promotion_decision": "REJECT_INT8_HOLD_BASELINE"
+  }
+}
