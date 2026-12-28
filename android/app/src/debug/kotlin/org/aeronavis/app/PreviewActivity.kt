@@ -17,6 +17,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.aeronavis.core.voice.VoiceLanguage
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.AndroidViewModel
@@ -61,9 +65,15 @@ class PreviewActivity : ComponentActivity() {
             MaterialTheme {
                 val trip by trips.state.collectAsState()
                 val journey = trip.journey
+                var translate by remember(state.route?.requestId, trip.id) { mutableStateOf(false) }
+                val language = deviceTranslationLanguage()
                 if (journey != null) {
                     ActiveDrive(journey)
-                } else PreviewScreen(state) { action ->
+                } else PreviewScreen(state, beforeStart = {
+                    if (language != null && state.routePhase == PreviewPhase.READY) {
+                        TranslationOption(language, translate) { translate = it }
+                    }
+                }) { action ->
                     when (action) {
                         PreviewAction.Back -> finish()
                         PreviewAction.RequestPermission -> locationPermission.launch(
@@ -73,7 +83,7 @@ class PreviewActivity : ComponentActivity() {
                             Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                         )
                         PreviewAction.StartGuidance -> model.requestStartGuidance(
-                            currentLocationRequirement(), state.route?.requestId
+                            currentLocationRequirement(), state.route?.requestId, language.takeIf { translate }
                         ) { lifecycle.currentState == Lifecycle.State.RESUMED }
                         else -> model.handle(action)
                     }
@@ -209,7 +219,9 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun requestStartGuidance(access: LocationRequirement, requestId: Long?, visible: () -> Boolean) {
+    fun requestStartGuidance(
+        access: LocationRequirement, requestId: Long?, language: VoiceLanguage?, visible: () -> Boolean
+    ) {
         val ctrl = controller ?: return
         val repo = repository ?: return
         val preview = ctrl.state.value
@@ -234,7 +246,8 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
                 val plan = graph.plan(ctrl.state.value, requestId) {
                     try { acquired.close() } finally { done.complete(Unit) }
                 } ?: error("Preview changed")
-                val id = trips.startGuidance(plan, visible(), Dispatchers.Main.immediate,
+                val configured = plan.copy(translation = language?.let { app.tripTranslation(it) })
+                val id = trips.startGuidance(configured, visible(), Dispatchers.Main.immediate,
                     SystemClock::elapsedRealtimeNanos, app::locationAccess) ?: return@launch
                 handedOff = true
                 releases.removeAll { it.isCompleted }

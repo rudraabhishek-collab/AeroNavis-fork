@@ -5,10 +5,11 @@ kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
     sourceSets.test {
         kotlin.srcDirs("../../src/main/kotlin", "../../src/debug/kotlin", "../../src/test/kotlin",
+            "../../../core/voice/src/main/kotlin", "../../../core/voice/src/test/kotlin",
             "../../../core/fusion/src/main/kotlin", "../../../core/navigation/src/main/kotlin",
             "../../../core/maps/router/src/main/kotlin", "../../../core/sensors/src/main/kotlin")
         kotlin.include("org/aeronavis/app/TripController*.kt", "org/aeronavis/app/PilotGraph.kt",
-            "org/aeronavis/app/trip/**", "com/aeronavis/core/fusion/**",
+            "org/aeronavis/app/trip/**", "com/aeronavis/core/fusion/**", "com/aeronavis/core/voice/**",
             "com/aeronavis/core/navigation/**", "com/aeronavis/core/maps/router/**",
             "com/aeronavis/core/sensors/health/HealthModels.kt")
         resources.srcDir("../../../feature/region-manager/demo")
@@ -17,6 +18,7 @@ kotlin {
 java { targetCompatibility = JavaVersion.VERSION_17 }
 
 dependencies {
+    testImplementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation(project(":feature:preview"))
     testImplementation(project(":feature:driving"))
     testImplementation(project(":feature:region-manager"))
@@ -30,6 +32,7 @@ tasks.register<Exec>("offlineTest") {
     doFirst {
         commandLine("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
             "${System.getProperty("java.home")}/bin/java", "-cp", runtime.asPath,
-            "org.junit.runner.JUnitCore", "org.aeronavis.app.trip.coordinator.TripCoordinatorTest")
+            "org.junit.runner.JUnitCore", "org.aeronavis.app.trip.coordinator.TripCoordinatorTest",
+            "com.aeronavis.core.voice.MayuraTranslatorTest")
     }
 }

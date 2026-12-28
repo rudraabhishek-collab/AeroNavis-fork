@@ -34,8 +34,12 @@ data class VoiceAnnouncement(
     val muted: Boolean
 )
 
-interface SarvamVoiceGateway {
-    fun transcribe(audioBytes: ByteArray, language: VoiceLanguage): String?
+fun interface InstructionTranslator {
+    /** Blocking call. The caller owns background dispatch and fallback. */
     fun translate(text: String, targetLanguage: VoiceLanguage): String?
+}
+
+interface SarvamVoiceGateway : InstructionTranslator {
+    fun transcribe(audioBytes: ByteArray, language: VoiceLanguage): String?
     fun synthesize(text: String, targetLanguage: VoiceLanguage): ByteArray?
 }
