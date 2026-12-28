@@ -12,7 +12,7 @@ import java.util.zip.*;
 
 import static org.aeronavis.storage.transfer.RegionTransfer.*;
 
-final class PackVerifier {
+public final class PackVerifier {
     static final long OVERHEAD = 1024 * 1024;
     // The #23 synthetic format has a closed file inventory. Never resolve a ZIP-supplied path.
     private static final Map<String, String> FILES = new LinkedHashMap<>();
@@ -55,6 +55,33 @@ final class PackVerifier {
 
             byte[] raw = smallFile(zip, "manifest.json", 256 * 1024);
             byte[] sig = smallFile(zip, "manifest.sig", 8192);
+            JsonObject manifest = authenticate(raw, sig, req, verifier);
+            for (String key : FILES.keySet()) {
+                check(cancelled);
+                JsonObject asset = manifest.getAsJsonObject("assets").getAsJsonObject(key);
+                String path = FILES.get(key);
+                long size = number(asset, "bytes");
+                Path target = output.resolve(path);
+                Files.createDirectories(target.getParent());
+                try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                    byte[] digest = stream(zip, path, size, out, cancelled);
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : digest) hex.append(String.format(Locale.ROOT, "%02x", b));
+                    if (!hex.toString().equals(text(asset, "sha256"))) throw new Failure(Code.DIGEST);
+                }
+            }
+            Files.write(output.resolve("manifest.json"), raw);
+            Files.write(output.resolve("manifest.sig"), sig);
+            return number(manifest, "release_sequence");
+        } catch (ZipException | EOFException | JsonParseException | IllegalArgumentException |
+                 IllegalStateException | ClassCastException badPack) {
+            throw new Failure(Code.ARCHIVE);
+        }
+    }
+
+    private static JsonObject authenticate(byte[] raw, byte[] sig, Request req,
+                                            SignatureVerifier verifier) throws Failure, IOException {
+        try {
             JsonReader reader = new JsonReader(new StringReader(new String(raw, StandardCharsets.UTF_8)));
             reader.setStrictness(Strictness.STRICT);
             JsonObject manifest = JsonParser.parseReader(reader).getAsJsonObject();
@@ -75,30 +102,66 @@ final class PackVerifier {
             JsonObject assets = manifest.getAsJsonObject("assets");
             if (assets == null || !assets.keySet().equals(FILES.keySet())) throw new Failure(Code.ARCHIVE);
             for (Map.Entry<String, String> file : FILES.entrySet()) {
-                check(cancelled);
                 JsonObject asset = assets.get(file.getKey()).getAsJsonObject();
                 String path = file.getValue();
                 if (!path.equals(text(asset, "path"))) throw new Failure(Code.ARCHIVE);
                 long size = number(asset, "bytes");
                 if (size > remaining) throw new Failure(Code.SIZE);
                 remaining -= size;
-                Path target = output.resolve(path);
-                Files.createDirectories(target.getParent());
-                try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
-                    byte[] digest = stream(zip, path, size, out, cancelled);
-                    StringBuilder hex = new StringBuilder();
-                    for (byte b : digest) hex.append(String.format(Locale.ROOT, "%02x", b));
-                    if (!hex.toString().equals(text(asset, "sha256"))) throw new Failure(Code.DIGEST);
-                }
             }
             if (remaining != 0) throw new Failure(Code.SIZE);
-            Files.write(output.resolve("manifest.json"), raw);
-            Files.write(output.resolve("manifest.sig"), sig);
-            return release;
-        } catch (ZipException | EOFException | JsonParseException | IllegalArgumentException |
-                 IllegalStateException | ClassCastException badPack) {
+            return manifest;
+        } catch (JsonParseException | IllegalArgumentException | IllegalStateException |
+                 ClassCastException invalid) {
             throw new Failure(Code.ARCHIVE);
         }
+    }
+
+    /** Recheck the same signed inventory after extraction and on offline reopen. */
+    public static byte[] verifyDirectory(Path directory, Request req, SignatureVerifier verifier)
+            throws Failure, IOException {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw new Failure(Code.ARCHIVE);
+        Set<String> expected = new HashSet<>(FILES.values());
+        expected.add("manifest.json");
+        expected.add("manifest.sig");
+        Set<String> folders = new HashSet<>();
+        for (String name : FILES.values()) {
+            if (name.contains("/")) folders.add(name.substring(0, name.indexOf('/')));
+        }
+        try (var paths = Files.walk(directory, 2)) {
+            Iterator<Path> it = paths.iterator();
+            while (it.hasNext()) {
+                Path path = it.next();
+                if (directory.equals(path)) continue;
+                String name = directory.relativize(path).toString().replace(File.separatorChar, '/');
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && folders.remove(name)) continue;
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || !expected.remove(name))
+                    throw new Failure(Code.ARCHIVE);
+            }
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
+        if (!expected.isEmpty()) throw new Failure(Code.ARCHIVE);
+        Path json = directory.resolve("manifest.json");
+        Path signature = directory.resolve("manifest.sig");
+        if (Files.size(json) > 256 * 1024 || Files.size(signature) > 8192) throw new Failure(Code.SIZE);
+        byte[] raw = Files.readAllBytes(json);
+        JsonObject manifest = authenticate(raw, Files.readAllBytes(signature), req, verifier);
+        byte[] buffer = new byte[65536];
+        for (String key : FILES.keySet()) {
+            JsonObject asset = manifest.getAsJsonObject("assets").getAsJsonObject(key);
+            Path path = directory.resolve(FILES.get(key));
+            if (Files.size(path) != number(asset, "bytes")) throw new Failure(Code.SIZE);
+            MessageDigest digest = ArchiveSource.sha256();
+            try (InputStream in = Files.newInputStream(path)) {
+                int count;
+                while ((count = in.read(buffer)) != -1) digest.update(buffer, 0, count);
+            }
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", b));
+            if (!hex.toString().equals(text(asset, "sha256"))) throw new Failure(Code.DIGEST);
+        }
+        return raw;
     }
 
     private static String text(JsonObject object, String name) throws Failure {
