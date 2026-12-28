@@ -33,6 +33,7 @@ dependencies {
     debugImplementation(project(":feature:region-manager"))
     debugImplementation(project(":feature:preview"))
     debugImplementation(project(":core:maps:router"))
+    debugImplementation("com.google.code.gson:gson:2.11.0")
     val composeBom = platform("androidx.compose:compose-bom:2025.08.01")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
