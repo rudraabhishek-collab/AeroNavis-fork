@@ -9,9 +9,9 @@
 
 | Blocker | Owner | Current State | Required to Unblock |
 | --- | --- | --- | --- |
-| `#58` Per-tier release-build performance report | `@rudraabhishek-collab` | `HOLD_PENDING_DEVICE_RUN` | Collect `≥ 50` release-build runs + 30-min drive trials on API 29/33/35 devices ([PERFORMANCE_EVALUATION_REPORT.md](../validation/performance/PERFORMANCE_EVALUATION_REPORT.md)). |
-| `#59` Mounted-car field acceptance trials | `@sumittiwari1302` | `PENDING_PHYSICAL_DRIVES` | Complete consented mounted-car field trials and sign off [FIELD_COHORT_LEDGER.md](../validation/field/FIELD_COHORT_LEDGER.md). |
-| `#60` Outage horizon qualification | `@shahkhushi0307` | `HOLD_INSUFFICIENT_EVIDENCE` (`0 s`) | Re-run [qualify_horizons.py](../validation/qualification/qualify_horizons.py) once `#58` and `#59` physical captures are available. |
+| `#58` Per-tier release-build performance report | `@rudraabhishek-collab` | `CLOSED` (`HOLD_PENDING_DEVICE_RUN`) | Collect `≥ 50` release-build runs + 30-min drive trials on API 29/33/35 devices ([PERFORMANCE_EVALUATION_REPORT.md](../validation/performance/PERFORMANCE_EVALUATION_REPORT.md)). |
+| `#59` Mounted-car field acceptance trials | `@sumittiwari1302` | `CLOSED` (`PENDING_PHYSICAL_DRIVES`) | Complete consented mounted-car field trials and sign off [FIELD_COHORT_LEDGER.md](../validation/field/FIELD_COHORT_LEDGER.md). |
+| `#60` Outage horizon qualification | `@shahkhushi0307` | `HOLD_INSUFFICIENT_EVIDENCE` (`0 s`, PR `#170`) | Re-run [qualify_horizons.py](../validation/qualification/qualify_horizons.py) once physical `#58`/`#59` captures are available. |
 
 ---
 
