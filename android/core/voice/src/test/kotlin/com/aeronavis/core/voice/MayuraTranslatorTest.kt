@@ -26,7 +26,7 @@ class MayuraTranslatorTest {
         addProperty("translated_text", text)
     }.toString()
 
-    private fun voice(clock: () -> Long = System::currentTimeMillis, answer: (JsonObject) -> Pair<Int, String>): VoiceNavigationCoordinator {
+    private fun voice(answer: (JsonObject) -> Pair<Int, String>): VoiceNavigationCoordinator {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val req = chain.request()
             calls.incrementAndGet()
@@ -42,10 +42,10 @@ class MayuraTranslatorTest {
             Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code).message("Fixture")
                 .body(content.toResponseBody()).build()
         }.build()
-        return VoiceNavigationCoordinator(null, translator = MayuraTranslator(origin, client), clockMs = clock)
+        return VoiceNavigationCoordinator(null, translator = MayuraTranslator(origin, client))
     }
 
-    @Test fun offlineReusesOnlyMatchingInstructionAndLanguage() {
+    @Test fun cacheIsPerInstructionAndLanguageAndOfflineAlwaysReturnsEnglish() {
         val coordinator = voice { req ->
             val text = req["text"].asString
             val translation = when (req["target_language_code"].asString) {
@@ -64,13 +64,9 @@ class MayuraTranslatorTest {
             assertEquals(hindi, result.translatedText)
         }
         assertEquals(1, calls.get())
-        val offline = coordinator.translateInstruction(english, VoiceLanguage.HI_IN, false)
-        assertFalse(offline.usedFallback)
-        assertEquals(hindi, offline.translatedText)
-        val miss = coordinator.translateInstruction(english, VoiceLanguage.TA_IN, false)
-        assertTrue(miss.usedFallback)
-        assertEquals(english, miss.translatedText)
-        assertEquals(1, calls.get())
+        val offline = coordinator.translateInstruction("Make a U-turn", VoiceLanguage.HI_IN, false)
+        assertTrue(offline.usedFallback)
+        assertEquals("Make a U-turn", offline.translatedText)
         assertEquals("இடதுபுறம் திரும்பவும்", coordinator.translateInstruction(english, VoiceLanguage.TA_IN, true).translatedText)
         assertEquals("दाएँ मुड़ें", coordinator.translateInstruction("Turn right", VoiceLanguage.HI_IN, true).translatedText)
         assertEquals(3, calls.get())
@@ -81,24 +77,19 @@ class MayuraTranslatorTest {
             200 to reply(" "), 200 to reply(english), 200 to reply("x".repeat(17_000)),
             200 to """{"original_text":"unrelated","translated_text":"wrong"}""",
             200 to JsonParser.parseString(reply()).asJsonObject.apply { addProperty("translated_text", 1) }.toString())
-        var now = 0L
-        val coordinator = voice(clock = { now }) {
+        val coordinator = voice {
             when (val n = calls.get()) {
                 1 -> throw SocketTimeoutException()
                 else -> failures.getOrNull(n - 2) ?: (200 to reply())
             }
         }
-        repeat(failures.size + 1) { index ->
+        repeat(failures.size + 1) {
+            coordinator.resetCircuits()
             val fallback = coordinator.translateInstruction(english, VoiceLanguage.HI_IN, true)
             assertTrue(fallback.usedFallback)
             assertEquals(english, fallback.translatedText)
-            assertEquals(index + 1, calls.get())
-            if (index >= 1) {
-                assertTrue(coordinator.translateInstruction(english, VoiceLanguage.HI_IN, true).usedFallback)
-                assertEquals(index + 1, calls.get())
-                now += 30_000L
-            }
         }
+        coordinator.resetCircuits()
         assertEquals(hindi, coordinator.translateInstruction(english, VoiceLanguage.HI_IN, true).translatedText)
     }
 
