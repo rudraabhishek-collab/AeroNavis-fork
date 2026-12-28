@@ -15,4 +15,20 @@ For independent scoring, see [IMU and reference clock alignment](src/data/sync/R
 
 For #40, see [LiteRT float32 & INT8 export](scripts/export/README.md) and the [comparison report](scripts/export/EXPORT_COMPARISON_REPORT.md) for compatibility checks, tolerances, and measured INT8 rejection evidence.
 
+## Local Python Setup & Tests (`#175`)
+
+Create an isolated virtual environment (`.venv/` is gitignored) and install the dependencies in [requirements.txt](requirements.txt):
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r ml/requirements.txt
+```
+
+Run the full `ml/tests/` suite from the repository root:
+
+```sh
+PYTHONPATH=. .venv/bin/python -m unittest discover -s ml/tests -v
+```
+
 See [docs/TRD.md](../docs/TRD.md) §4, [docs/RESEARCH_FEASIBILITY_RISKS.md](../docs/RESEARCH_FEASIBILITY_RISKS.md), and [CONTRIBUTING.md](../CONTRIBUTING.md) §12.
