@@ -37,13 +37,16 @@ class TripCoordinatorTest {
         control = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
         val root = temp.root.toPath().toRealPath()
         val staging = root.resolve("transfer")
-        val repo = RegionRepository.open(root.resolve("catalog"), staging, PilotCatalog.verifier,
+        suspend fun openCatalog() = RegionRepository.open(root.resolve("catalog"), staging, PilotCatalog.verifier,
             builder = { Room.databaseBuilder<RegionDatabase>(it.toString()) }, checks = LocalMap.Companion::verify)
+        var repo = openCatalog()
         val manager = RegionManager(repo, RegionTransfer(staging, PilotCatalog.verifier), staging, PilotCatalog.offers)
         try {
             manager.refresh()
             manager.start(ArchiveSource.local { requireNotNull(javaClass.getResourceAsStream("/pilot-1.zip")) })
             manager.close()
+            repo.close()
+            repo = openCatalog()
             val region = PilotCatalog.offers.first().region
             val pin = requireNotNull(repo.pin(region))
             graph = PilotGraph(pin.snapshot)
@@ -52,7 +55,11 @@ class TripCoordinatorTest {
                 nodePoints = graph.points)
             try {
                 assertTrue(preview.selectManualStart(graph.points.getValue("B"), "Station", "B"))
-                preview.dropDestinationPin(graph.points.getValue("A"), "Sample", "A")
+                preview.submitQuery("Pragati Maidan")
+                val hits = withTimeout(5000) {
+                    preview.state.first { !it.searchLoading && it.searchResults.isNotEmpty() }
+                }
+                assertTrue(preview.selectDestinationPlace(hits.searchResults.single()))
                 val request = requireNotNull(preview.requestRoutePreview())
                 val ready = withTimeout(5000) { preview.state.first { it.routePhase == PreviewPhase.READY } }
                 assertEquals("B", ready.route!!.geometryNodes.first())
