@@ -30,6 +30,10 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:sensors"))
+    implementation(project(":core:fusion"))
+    implementation(project(":core:navigation"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     debugImplementation(project(":feature:region-manager"))
     debugImplementation(project(":feature:preview"))
     debugImplementation(project(":core:maps:router"))

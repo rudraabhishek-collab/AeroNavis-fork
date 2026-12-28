@@ -1,0 +1,439 @@
+package org.aeronavis.app.trip.estimator
+
+import com.aeronavis.core.fusion.car.CarConstraintGateInput
+import com.aeronavis.core.fusion.car.CarConstraintResult
+import com.aeronavis.core.fusion.car.CarMotionConstraint
+import com.aeronavis.core.fusion.confidence.CalibrationProfile
+import com.aeronavis.core.fusion.confidence.HorizontalBoundResult
+import com.aeronavis.core.fusion.confidence.HorizontalConfidenceCalculator
+import com.aeronavis.core.fusion.confidence.HorizontalCovariance2x2
+import com.aeronavis.core.fusion.covariance.CovarianceMatrix15
+import com.aeronavis.core.fusion.covariance.CovarianceValidationResult
+import com.aeronavis.core.fusion.covariance.ErrorStateCovariance
+import com.aeronavis.core.fusion.measurements.GnssMeasurementFuser
+import com.aeronavis.core.fusion.nominal.EnuOrigin
+import com.aeronavis.core.fusion.nominal.NominalPosePropagator
+import com.aeronavis.core.fusion.nominal.NominalState
+import com.aeronavis.core.navigation.quality.FixQualityState
+import com.aeronavis.core.navigation.quality.GnssQualityStateMachine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.sqrt
+
+/**
+ * Single estimator owner for one active trip session.
+ *
+ * Connects ordered sensor events, alignment/mount gating, GNSS quality,
+ * ES-EKF prediction/correction, conditional Car NHC, horizontal bounds,
+ * and health state (#47). Mapping, persistence, and optional ML stay outside.
+ *
+ * Only [uiPoseFlow] is conflated (via StateFlow); [processEvent] accounts for
+ * every submitted event synchronously without silent drops.
+ */
+class TripEstimatorOwner(
+    val sessionId: String,
+    private val origin: EnuOrigin,
+    private val maxImuGapNs: Long = 100_000_000L, // 100 ms
+    private val propagator: NominalPosePropagator = NominalPosePropagator(),
+    private val gnssFuser: GnssMeasurementFuser = GnssMeasurementFuser(),
+    private val calibrationProfile: CalibrationProfile = CalibrationProfile("default", "baseline", 1.0, true),
+    private val optionalAssistanceEnabled: Boolean = false
+) {
+    private var versionSeq = 0L
+    private var currentBootEpoch: String? = null
+    private var nominalState: NominalState? = null
+    private var covariance: CovarianceMatrix15 = defaultCovariance()
+    private var qualityMachine = GnssQualityStateMachine()
+
+    private var healthTrackingInvalid = false
+    private var mountStable = true
+    private var yawResolved = true
+    private var latestReasons = linkedSetOf(EstimatorReason.NO_GNSS_FIX)
+
+    var counters = EstimatorCounters()
+        private set
+
+    private val uiFlow = MutableStateFlow(
+        PublishedPose(
+            version = 0L,
+            sessionId = sessionId,
+            bootEpoch = "",
+            timestampNs = 0L,
+            mode = EstimatorMode.UNINITIALIZED,
+            poseValid = false,
+            authorizesExactManeuver = false,
+            fixQuality = FixQualityState.WAITING,
+            reasonCodes = setOf(EstimatorReason.NO_GNSS_FIX, EstimatorReason.ASSISTANCE_DISABLED),
+            optionalAssistanceEnabled = optionalAssistanceEnabled
+        )
+    )
+    /** Conflated UI stream: a slow UI collector never drops estimator samples. */
+    val uiPoseFlow: StateFlow<PublishedPose> = uiFlow.asStateFlow()
+
+    @Synchronized
+    fun processEvent(event: EstimatorEvent): PublishedPose {
+        counters = counters.copy(totalSubmitted = counters.totalSubmitted + 1)
+
+        // 1. Reject messages belonging to old/foreign sessions immediately.
+        if (event.sessionId != sessionId) {
+            counters = counters.copy(rejectedStaleSession = counters.rejectedStaleSession + 1)
+            return uiFlow.value
+        }
+
+        // 2. Detect reboot / boot-epoch transition and fail-closed reset.
+        val prevEpoch = currentBootEpoch
+        if (event is EstimatorEvent.EpochReset || (prevEpoch != null && prevEpoch != event.bootEpoch)) {
+            currentBootEpoch = event.bootEpoch
+            resetFilterState(EstimatorReason.BOOT_EPOCH_RESET)
+            counters = counters.copy(epochResets = counters.epochResets + 1)
+            return publish(
+                timestampNs = event.measurementTimeNs,
+                mode = EstimatorMode.RESET_REQUIRED,
+                poseValid = false,
+                boundM = null
+            )
+        }
+        currentBootEpoch = event.bootEpoch
+
+        return when (event) {
+            is EstimatorEvent.Gap -> handleGap(event)
+            is EstimatorEvent.HealthUpdate -> handleHealth(event)
+            is EstimatorEvent.MountStatus -> handleMount(event)
+            is EstimatorEvent.ImuPair -> handleImu(event)
+            is EstimatorEvent.GnssFix -> handleGnss(event)
+            is EstimatorEvent.EpochReset -> uiFlow.value // handled above
+        }
+    }
+
+    private fun handleGap(event: EstimatorEvent.Gap): PublishedPose {
+        resetFilterState(EstimatorReason.SENSOR_GAP)
+        counters = counters.copy(gapResets = counters.gapResets + 1)
+        return publish(
+            timestampNs = event.measurementTimeNs,
+            mode = EstimatorMode.PAUSED_UNSAFE,
+            poseValid = false,
+            boundM = null
+        )
+    }
+
+    private fun handleHealth(event: EstimatorEvent.HealthUpdate): PublishedPose {
+        counters = counters.copy(consumedHealth = counters.consumedHealth + 1)
+        healthTrackingInvalid = event.event.trackingInvalid
+        if (healthTrackingInvalid) {
+            latestReasons.add(EstimatorReason.THERMAL_OR_HEALTH_INVALID)
+            latestReasons.add(EstimatorReason.IMU_UNAVAILABLE_OR_UNRELIABLE)
+        } else {
+            latestReasons.remove(EstimatorReason.THERMAL_OR_HEALTH_INVALID)
+            if (mountStable && yawResolved) {
+                latestReasons.remove(EstimatorReason.IMU_UNAVAILABLE_OR_UNRELIABLE)
+            }
+        }
+        val state = nominalState
+        val mode = when {
+            state == null -> EstimatorMode.UNINITIALIZED
+            healthTrackingInvalid && qualityMachine.currentStatus().state == FixQualityState.GOOD ->
+                EstimatorMode.SATELLITE_ONLY
+            healthTrackingInvalid -> EstimatorMode.PAUSED_UNSAFE
+            mountStable && yawResolved -> EstimatorMode.FUSED_CAR
+            else -> EstimatorMode.SATELLITE_ONLY
+        }
+        val poseValid = state != null && mode != EstimatorMode.PAUSED_UNSAFE && mode != EstimatorMode.RESET_REQUIRED
+        val bound = if (poseValid) computeBoundM() else null
+        return publish(event.measurementTimeNs, mode, poseValid, bound)
+    }
+
+    private fun handleMount(event: EstimatorEvent.MountStatus): PublishedPose {
+        counters = counters.copy(consumedMount = counters.consumedMount + 1)
+        val lost = (mountStable && !event.mountStable) || (yawResolved && !event.yawResolved)
+        mountStable = event.mountStable
+        yawResolved = event.yawResolved
+        if (lost || !mountStable || !yawResolved) {
+            counters = counters.copy(mountLossEvents = counters.mountLossEvents + 1)
+            latestReasons.add(EstimatorReason.MOUNT_OR_ALIGNMENT_LOST)
+        } else {
+            latestReasons.remove(EstimatorReason.MOUNT_OR_ALIGNMENT_LOST)
+        }
+        val state = nominalState
+        val mode = when {
+            state == null -> EstimatorMode.UNINITIALIZED
+            !mountStable || !yawResolved -> {
+                if (qualityMachine.currentStatus().state == FixQualityState.GOOD) EstimatorMode.SATELLITE_ONLY
+                else EstimatorMode.PAUSED_UNSAFE
+            }
+            healthTrackingInvalid -> EstimatorMode.SATELLITE_ONLY
+            else -> EstimatorMode.FUSED_CAR
+        }
+        val poseValid = state != null && mode != EstimatorMode.PAUSED_UNSAFE && mode != EstimatorMode.RESET_REQUIRED
+        val bound = if (poseValid) computeBoundM() else null
+        return publish(event.measurementTimeNs, mode, poseValid, bound)
+    }
+
+    private fun handleImu(event: EstimatorEvent.ImuPair): PublishedPose {
+        if (event.accelMps2.size < 3 || event.gyroRadPerSec.size < 3 ||
+            event.accelMps2.any { !it.isFinite() } || event.gyroRadPerSec.any { !it.isFinite() }
+        ) {
+            resetFilterState(EstimatorReason.NON_FINITE_GUARD)
+            counters = counters.copy(nonFiniteResets = counters.nonFiniteResets + 1)
+            return publish(event.measurementTimeNs, EstimatorMode.PAUSED_UNSAFE, poseValid = false, boundM = null)
+        }
+
+        val state = nominalState
+        // Do not propagate inertially without GNSS seed, healthy IMU, or stable alignment.
+        val alignmentOk = mountStable && yawResolved && event.mountStable && event.yawResolved
+        if (!alignmentOk && (mountStable && yawResolved)) {
+            counters = counters.copy(mountLossEvents = counters.mountLossEvents + 1)
+            latestReasons.add(EstimatorReason.MOUNT_OR_ALIGNMENT_LOST)
+        }
+        if (state == null || healthTrackingInvalid || !alignmentOk) {
+            counters = counters.copy(consumedImu = counters.consumedImu + 1)
+            val mode = when {
+                state == null -> EstimatorMode.UNINITIALIZED
+                qualityMachine.currentStatus().state == FixQualityState.GOOD -> EstimatorMode.SATELLITE_ONLY
+                else -> EstimatorMode.PAUSED_UNSAFE
+            }
+            val poseValid = state != null && mode == EstimatorMode.SATELLITE_ONLY
+            return publish(event.measurementTimeNs, mode, poseValid, if (poseValid) computeBoundM() else null)
+        }
+
+        val dtNs = event.measurementTimeNs - state.timestampNs
+        if (dtNs <= 0L || dtNs > maxImuGapNs) {
+            resetFilterState(EstimatorReason.SENSOR_GAP)
+            counters = counters.copy(gapResets = counters.gapResets + 1)
+            return publish(event.measurementTimeNs, EstimatorMode.PAUSED_UNSAFE, poseValid = false, boundM = null)
+        }
+
+        counters = counters.copy(consumedImu = counters.consumedImu + 1)
+        val propagated = try {
+            propagator.propagate(state, event.measurementTimeNs, event.accelMps2, event.gyroRadPerSec)
+        } catch (_: IllegalArgumentException) {
+            resetFilterState(EstimatorReason.NON_FINITE_GUARD)
+            counters = counters.copy(
+                consumedImu = counters.consumedImu - 1,
+                nonFiniteResets = counters.nonFiniteResets + 1
+            )
+            return publish(event.measurementTimeNs, EstimatorMode.PAUSED_UNSAFE, poseValid = false, boundM = null)
+        }
+
+        val rot3x3 = quaternionToRotationMatrix(propagated.quaternionWxyz)
+        val covResult = ErrorStateCovariance.propagate(
+            covariance = covariance,
+            rotationBodyToNav3x3 = rot3x3,
+            specificForceBody = event.accelMps2,
+            angularRateBody = event.gyroRadPerSec,
+            dtSeconds = dtNs / 1e9
+        )
+        if (covResult is CovarianceValidationResult.Invalid) {
+            resetFilterState(EstimatorReason.NON_FINITE_GUARD)
+            counters = counters.copy(
+                consumedImu = counters.consumedImu - 1,
+                nonFiniteResets = counters.nonFiniteResets + 1
+            )
+            return publish(event.measurementTimeNs, EstimatorMode.PAUSED_UNSAFE, poseValid = false, boundM = null)
+        }
+        var nextCov = (covResult as CovarianceValidationResult.Valid).matrix
+        var nextVel = propagated.velocityEnu
+
+        // Conditional Car NHC: apply strictly when mount & alignment are valid.
+        val gate = CarConstraintGateInput(
+            yawResolved = yawResolved && event.yawResolved,
+            mountStable = mountStable && event.mountStable,
+            slipDetected = event.slipDetected,
+            reverseUncertain = event.reverseUncertain,
+            roughRoadScore = event.roughRoadScore,
+            angularRateBodyRads = event.gyroRadPerSec
+        )
+        val nhcResult = CarMotionConstraint.applySoftCarConstraint(
+            velocityEnu = nextVel,
+            covariance = nextCov,
+            rotationBodyToNav3x3 = rot3x3,
+            phoneOffsetBodyM = event.phoneOffsetBodyM,
+            gate = gate
+        )
+        when (nhcResult) {
+            is CarConstraintResult.Applied -> {
+                nextVel = nhcResult.updatedVelocityEnu
+                nextCov = nhcResult.updatedCovariance
+                counters = counters.copy(nhcApplied = counters.nhcApplied + 1)
+                latestReasons.add(EstimatorReason.NHC_APPLIED)
+                latestReasons.remove(EstimatorReason.NHC_SKIPPED)
+            }
+            is CarConstraintResult.Skipped -> {
+                counters = counters.copy(nhcSkipped = counters.nhcSkipped + 1)
+                latestReasons.add(EstimatorReason.NHC_SKIPPED)
+                latestReasons.remove(EstimatorReason.NHC_APPLIED)
+            }
+        }
+
+        nominalState = propagated.copy(velocityEnu = nextVel)
+        covariance = nextCov
+        latestReasons.remove(EstimatorReason.NO_GNSS_FIX)
+        latestReasons.remove(EstimatorReason.SENSOR_GAP)
+        latestReasons.remove(EstimatorReason.BOOT_EPOCH_RESET)
+        qualityMachine.tick(event.measurementTimeNs)
+
+        val mode = if (mountStable && yawResolved && event.mountStable && event.yawResolved) {
+            latestReasons.add(EstimatorReason.HEALTHY_FUSED)
+            EstimatorMode.FUSED_CAR
+        } else {
+            latestReasons.add(EstimatorReason.MOUNT_OR_ALIGNMENT_LOST)
+            if (qualityMachine.currentStatus().state == FixQualityState.GOOD) EstimatorMode.SATELLITE_ONLY
+            else EstimatorMode.PAUSED_UNSAFE
+        }
+        val poseValid = mode == EstimatorMode.FUSED_CAR || mode == EstimatorMode.SATELLITE_ONLY
+        return publish(event.measurementTimeNs, mode, poseValid, if (poseValid) computeBoundM() else null)
+    }
+
+    private fun handleGnss(event: EstimatorEvent.GnssFix): PublishedPose {
+        val c = event.candidate
+        if (c.posEnu.size < 2 || c.posEnu.any { !it.isFinite() } || !c.horizAccuracyM.isFinite() || c.horizAccuracyM <= 0.0) {
+            resetFilterState(EstimatorReason.NON_FINITE_GUARD)
+            counters = counters.copy(nonFiniteResets = counters.nonFiniteResets + 1)
+            return publish(event.measurementTimeNs, EstimatorMode.PAUSED_UNSAFE, poseValid = false, boundM = null)
+        }
+
+        counters = counters.copy(consumedGnss = counters.consumedGnss + 1)
+        val existing = nominalState
+        if (existing == null || healthTrackingInvalid || !mountStable || !yawResolved) {
+            // Seed or operate in honest satellite-only mode without relying on IMU drift.
+            val sigma = c.horizAccuracyM.coerceAtLeast(1.0)
+            val seededVel = if (c.speedMps != null && c.courseRad != null && c.speedMps.isFinite() && c.courseRad.isFinite()) {
+                doubleArrayOf(c.speedMps * kotlin.math.sin(c.courseRad), c.speedMps * kotlin.math.cos(c.courseRad), 0.0)
+            } else {
+                doubleArrayOf(0.0, 0.0, 0.0)
+            }
+            nominalState = NominalState(
+                timestampNs = c.observationTimeNs,
+                origin = origin,
+                positionEnu = doubleArrayOf(c.posEnu[0], c.posEnu[1], existing?.positionEnu?.getOrNull(2) ?: 0.0),
+                velocityEnu = seededVel,
+                quaternionWxyz = existing?.quaternionWxyz ?: doubleArrayOf(1.0, 0.0, 0.0, 0.0)
+            )
+            val varH = sigma * sigma
+            covariance = defaultCovariance(varH, varH)
+            qualityMachine.onObservation(event.measurementTimeNs, c.observationTimeNs, acceptedByGate = true, horizAccuracyM = c.horizAccuracyM)
+            counters = counters.copy(acceptedGnss = counters.acceptedGnss + 1)
+            latestReasons.remove(EstimatorReason.NO_GNSS_FIX)
+            latestReasons.remove(EstimatorReason.BOOT_EPOCH_RESET)
+            latestReasons.remove(EstimatorReason.SENSOR_GAP)
+            latestReasons.remove(EstimatorReason.MAHALANOBIS_REJECTED)
+            val satMode = if (healthTrackingInvalid || !mountStable || !yawResolved) {
+                latestReasons.add(EstimatorReason.HEALTHY_SATELLITE_ONLY)
+                EstimatorMode.SATELLITE_ONLY
+            } else {
+                latestReasons.add(EstimatorReason.HEALTHY_FUSED)
+                EstimatorMode.FUSED_CAR
+            }
+            val boundM = computeBoundM() ?: sqrt(HorizontalConfidenceCalculator.CHI_SQUARE_95_2DOF * varH)
+            return publish(event.measurementTimeNs, satMode, poseValid = true, boundM = boundM)
+        }
+
+        val (updated, decision) = gnssFuser.fuse(
+            predictedAtObs = existing,
+            currentFilterTimeNs = event.measurementTimeNs,
+            horizVarEn = doubleArrayOf(covariance[0, 0], covariance[1, 1]),
+            candidate = c
+        )
+        qualityMachine.onObservation(
+            nowNs = event.measurementTimeNs,
+            obsTimeNs = c.observationTimeNs,
+            acceptedByGate = decision.accepted,
+            horizAccuracyM = c.horizAccuracyM
+        )
+        if (decision.accepted) {
+            nominalState = updated
+            counters = counters.copy(acceptedGnss = counters.acceptedGnss + 1)
+            latestReasons.remove(EstimatorReason.MAHALANOBIS_REJECTED)
+            latestReasons.add(EstimatorReason.HEALTHY_FUSED)
+        } else {
+            counters = counters.copy(rejectedGnss = counters.rejectedGnss + 1)
+            latestReasons.add(EstimatorReason.MAHALANOBIS_REJECTED)
+        }
+        return publish(event.measurementTimeNs, EstimatorMode.FUSED_CAR, poseValid = true, boundM = computeBoundM())
+    }
+
+    private fun computeBoundM(): Double? {
+        val hCov = HorizontalCovariance2x2.fromCovariance15(covariance)
+        return when (val r = HorizontalConfidenceCalculator.computeEnclosingRadius(hCov, calibrationProfile)) {
+            is HorizontalBoundResult.Valid -> r.calibratedRadiusM
+            is HorizontalBoundResult.Unavailable -> null
+        }
+    }
+
+    private fun resetFilterState(reason: EstimatorReason) {
+        nominalState = null
+        covariance = defaultCovariance()
+        qualityMachine = GnssQualityStateMachine()
+        latestReasons.clear()
+        latestReasons.add(reason)
+        if (!optionalAssistanceEnabled) {
+            latestReasons.add(EstimatorReason.ASSISTANCE_DISABLED)
+        }
+    }
+
+    private fun publish(
+        timestampNs: Long,
+        mode: EstimatorMode,
+        poseValid: Boolean,
+        boundM: Double?
+    ): PublishedPose {
+        val state = nominalState
+        val quality = qualityMachine.currentStatus().state
+        val finiteOk = state == null || (
+            state.positionEnu.all { it.isFinite() } &&
+                state.velocityEnu.all { it.isFinite() } &&
+                state.quaternionWxyz.all { it.isFinite() } &&
+                (boundM == null || boundM.isFinite())
+            )
+        if (!finiteOk) {
+            resetFilterState(EstimatorReason.NON_FINITE_GUARD)
+            counters = counters.copy(nonFiniteResets = counters.nonFiniteResets + 1)
+        }
+        val finalValid = poseValid && finiteOk && state != null
+        val reasons = latestReasons.toMutableSet()
+        if (!optionalAssistanceEnabled) reasons.add(EstimatorReason.ASSISTANCE_DISABLED)
+        val authorizesManeuver = finalValid &&
+            boundM != null &&
+            (mode == EstimatorMode.FUSED_CAR || mode == EstimatorMode.SATELLITE_ONLY) &&
+            quality == FixQualityState.GOOD
+
+        val pose = PublishedPose(
+            version = ++versionSeq,
+            sessionId = sessionId,
+            bootEpoch = currentBootEpoch.orEmpty(),
+            timestampNs = timestampNs,
+            mode = if (finiteOk) mode else EstimatorMode.PAUSED_UNSAFE,
+            poseValid = finalValid,
+            authorizesExactManeuver = authorizesManeuver,
+            positionEnu = if (finalValid) state!!.positionEnu.copyOf() else null,
+            velocityEnu = if (finalValid) state!!.velocityEnu.copyOf() else null,
+            quaternionWxyz = if (finalValid) state!!.quaternionWxyz.copyOf() else null,
+            horizontalBoundM = if (finalValid) boundM else null,
+            fixQuality = quality,
+            reasonCodes = reasons,
+            optionalAssistanceEnabled = optionalAssistanceEnabled
+        )
+        uiFlow.value = pose
+        return pose
+    }
+
+    private fun quaternionToRotationMatrix(q: DoubleArray): DoubleArray {
+        val (w, x, y, z) = q
+        return doubleArrayOf(
+            1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y),
+            2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x),
+            2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y)
+        )
+    }
+
+    private fun defaultCovariance(varE: Double = 25.0, varN: Double = 25.0): CovarianceMatrix15 =
+        CovarianceMatrix15.diagonal(
+            doubleArrayOf(
+                varE, varN, 25.0,
+                4.0, 4.0, 4.0,
+                0.05, 0.05, 0.05,
+                0.01, 0.01, 0.01,
+                0.001, 0.001, 0.001
+            )
+        )
+}
