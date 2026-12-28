@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0.0",
+  "notes": "Redacted release-build timing input template (Issue #58). NEVER include coordinates, search queries, raw IMU samples, or device identifiers.",
+  "tiers": [
+    {
+      "tier_name": "api29_entry_tier",
+      "collection_status": "PENDING_DEVICE_RUN",
+      "device_class": "API 29 entry Android (4 GB RAM target)",
+      "os_api": 29,
+      "build_type": "release",
+      "pack_size_bytes": null,
+      "cache_state": "cold_process_absent",
+      "battery_start_pct": null,
+      "ambient_temp_c": null,
+      "cold_start_usable_controls_ms": [],
+      "cold_start_labelled_map_ms": [],
+      "first_fix_assisted_ms": [],
+      "first_fix_unassisted_ms": [],
+      "indexed_search_ms": [],
+      "urban_route_20km_ms": [],
+      "urban_reroute_20km_ms": [],
+      "sustained_drive": {
+        "duration_minutes": 0,
+        "crashes": 0,
+        "peak_memory_mb": null,
+        "battery_drain_pct": null,
+        "max_device_temp_c": null,
+        "normal_interval": {
+          "pose_updates_per_s": 0,
+          "rendered_fps": 0,
+          "display_age_ms": []
+        },
+        "thermal_degraded_interval": null
+      },
+      "optional_inference": {
+        "enabled": false,
+        "init_ms": null,
+        "window_latency_ms": []
+      }
+    },
+    {
+      "tier_name": "mid_tier_android",
+      "collection_status": "PENDING_DEVICE_RUN",
+      "device_class": "Mid-tier Android (6-8 GB RAM target)",
+      "os_api": 33,
+      "build_type": "release",
+      "pack_size_bytes": null,
+      "cache_state": "cold_process_absent",
+      "battery_start_pct": null,
+      "ambient_temp_c": null,
+      "cold_start_usable_controls_ms": [],
+      "cold_start_labelled_map_ms": [],
+      "first_fix_assisted_ms": [],
+      "first_fix_unassisted_ms": [],
+      "indexed_search_ms": [],
+      "urban_route_20km_ms": [],
+      "urban_reroute_20km_ms": [],
+      "sustained_drive": {
+        "duration_minutes": 0,
+        "crashes": 0,
+        "peak_memory_mb": null,
+        "battery_drain_pct": null,
+        "max_device_temp_c": null,
+        "normal_interval": {
+          "pose_updates_per_s": 0,
+          "rendered_fps": 0,
+          "display_age_ms": []
+        },
+        "thermal_degraded_interval": null
+      },
+      "optional_inference": {
+        "enabled": false,
+        "init_ms": null,
+        "window_latency_ms": []
+      }
+    },
+    {
+      "tier_name": "flagship_android",
+      "collection_status": "PENDING_DEVICE_RUN",
+      "device_class": "Flagship Android (8+ GB RAM target)",
+      "os_api": 35,
+      "build_type": "release",
+      "pack_size_bytes": null,
+      "cache_state": "cold_process_absent",
+      "battery_start_pct": null,
+      "ambient_temp_c": null,
+      "cold_start_usable_controls_ms": [],
+      "cold_start_labelled_map_ms": [],
+      "first_fix_assisted_ms": [],
+      "first_fix_unassisted_ms": [],
+      "indexed_search_ms": [],
+      "urban_route_20km_ms": [],
+      "urban_reroute_20km_ms": [],
+      "sustained_drive": {
+        "duration_minutes": 0,
+        "crashes": 0,
+        "peak_memory_mb": null,
+        "battery_drain_pct": null,
+        "max_device_temp_c": null,
+        "normal_interval": {
+          "pose_updates_per_s": 0,
+          "rendered_fps": 0,
+          "display_age_ms": []
+        },
+        "thermal_degraded_interval": null
+      },
+      "optional_inference": {
+        "enabled": false,
+        "init_ms": null,
+        "window_latency_ms": []
+      }
+    }
+  ]
+}
