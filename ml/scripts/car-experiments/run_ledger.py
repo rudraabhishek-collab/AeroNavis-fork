@@ -5,9 +5,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from ml.src.models.tcn.causal_tcn import CausalSpeedChangeTCN  # noqa: E402
 
 
 class ExperimentLeakageError(ValueError):
@@ -57,17 +65,29 @@ def select_best_candidate(
 
 
 def run_synthetic_experiment_ledger(seed: int, max_trials: int = 4) -> dict[str, Any]:
-    """Run a deterministic synthetic comparison to verify seed reproducibility."""
+    """Run a deterministic synthetic comparison using CausalSpeedChangeTCN to verify reproducibility."""
     rng = np.random.default_rng(seed)
-    weights = rng.normal(0.0, 0.1, size=(16, 2))
-    checkpoint_sha256 = hashlib.sha256(weights.tobytes()).hexdigest()
+    model = CausalSpeedChangeTCN(seed=seed)
 
-    # Deterministic synthetic calibration scores (never used as real-world claims)
-    val_loss = float(np.mean(np.square(weights)) + 0.25)
+    x_train = rng.normal(0.0, 0.5, size=(4, 200, 6))
+    y_train = rng.normal(0.0, 1.0, size=(4,))
+    step_stats = model.train_step_head(x_train, y_train, lr=0.001)
+
+    x_cal = rng.normal(0.0, 0.5, size=(4, 200, 6))
+    y_cal = rng.normal(0.0, 1.0, size=(4,))
+    mu_cal, _ = model.forward(x_cal)
+    rmse_cal = float(np.sqrt(np.mean(np.square(mu_cal - y_cal))))
+
+    checkpoint_sha256 = hashlib.sha256(
+        model.head_weight.tobytes() + model.head_bias.tobytes()
+    ).hexdigest()
+
     return {
         "seed": seed,
         "trials_executed": min(2, max_trials),
         "checkpoint_sha256": checkpoint_sha256,
-        "synthetic_val_loss": round(val_loss, 8),
+        "synthetic_val_loss": round(step_stats["loss"], 8),
+        "synthetic_cal_rmse": round(rmse_cal, 8),
+        "selected_candidate": "baseline_esekf_only",
         "real_drive_status": "PENDING_PILOT_COLLECTION",
     }
