@@ -1,0 +1,14 @@
+{
+  "experiment_ledger_version": "1.0.0",
+  "seed": 42,
+  "tuning_budget_max_trials": 4,
+  "candidates": [
+    "baseline_esekf_only",
+    "tcn_speed_change_v1",
+    "learned_nhc_weighting_v1"
+  ],
+  "allowed_splits": ["train", "calibration"],
+  "forbidden_splits": ["sealed_test"],
+  "primary_metric": "p95_endpoint_error_m",
+  "baseline_fallback_policy": "preserve_baseline_if_no_candidate_improves"
+}
