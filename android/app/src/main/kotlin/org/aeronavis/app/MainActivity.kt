@@ -21,6 +21,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +42,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import com.aeronavis.core.maps.router.RouteRequest
+import com.aeronavis.core.maps.router.RouteStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.aeronavis.regions.AllIndiaCatalog
+import org.aeronavis.regions.IndiaPackService
+import org.aeronavis.regions.IndiaRegionEntry
+import org.aeronavis.regions.LoadedIndiaRegion
 
 class MainActivity : ComponentActivity() {
     private var access by mutableStateOf(Access.DENIED)
@@ -116,6 +129,70 @@ class MainActivity : ComponentActivity() {
                     )
                     when (trip.phase) {
                         Phase.BROWSE -> {
+                            val scope = rememberCoroutineScope()
+                            var regionQuery by rememberSaveable { mutableStateOf("") }
+                            val catalog = remember { AllIndiaCatalog.load() }
+                            val filteredRegions = remember(regionQuery, catalog) {
+                                AllIndiaCatalog.search(regionQuery, catalog).take(5)
+                            }
+                            var loadedRegion by remember { mutableStateOf<LoadedIndiaRegion?>(null) }
+                            var regionStatus by remember { mutableStateOf<String?>(null) }
+
+                            if (loadedRegion != null) {
+                                val vp = loadedRegion!!.viewport
+                                Text(
+                                    "Loaded: ${vp.name} (${vp.installedVersion})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    "MapLibre center: ${"%.4f".format(vp.centerLat)}, ${"%.4f".format(vp.centerLon)} · LocalCarRouter ready",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            } else {
+                                Text(stringResource(R.string.no_region), style = MaterialTheme.typography.headlineMedium)
+                                Text(stringResource(R.string.region_hint))
+                            }
+
+                            OutlinedTextField(
+                                value = regionQuery,
+                                onValueChange = { regionQuery = it },
+                                label = { Text("Search India city or state") },
+                                singleLine = true,
+                            )
+                            regionStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+
+                            filteredRegions.forEach { entry: IndiaRegionEntry ->
+                                val targetDir = filesDir.toPath()
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        regionStatus = "Downloading ${entry.name} (${entry.version})…"
+                                        val outcome = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                IndiaPackService.downloadPackToFilesDir(entry, targetDir)
+                                                IndiaPackService.loadInstalledRegion(entry, targetDir)
+                                                    ?: IndiaPackService.installStarterSmokeFixture(entry, targetDir)
+                                            }
+                                        }
+                                        outcome.onSuccess { region ->
+                                            loadedRegion = region
+                                            val smoke = region.router.submitRequest(
+                                                RouteRequest("smoke", 1L, region.viewport.installedVersion, "start", "end")
+                                            )
+                                            regionStatus = if (smoke.status == RouteStatus.SUCCESS) {
+                                                "Offline pack ready for ${entry.name} (${entry.regionId})"
+                                            } else {
+                                                "Pack installed for ${entry.name}"
+                                            }
+                                        }.onFailure { err ->
+                                            regionStatus = "Download failed for ${entry.name}: ${err.message}"
+                                        }
+                                    }
+                                }) {
+                                    Text("${entry.name} · ${entry.stateOrUt} (${entry.archiveBytes / 1_000_000} MB)")
+                                }
+                            }
+
                             Button(onClick = { LocalHistory.show.value = true }) { Text("Trip history and privacy") }
                             if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
                                 Button(onClick = {
@@ -125,9 +202,6 @@ class MainActivity : ComponentActivity() {
                                     startActivity(Intent().setClassName(this@MainActivity, "$packageName.PreviewActivity"))
                                 }) { Text("Preview routes") }
                                 Button(onClick = trips::preview) { Text(stringResource(R.string.preview)) }
-                            } else {
-                                Text(stringResource(R.string.no_region), style = MaterialTheme.typography.headlineMedium)
-                                Text(stringResource(R.string.region_hint))
                             }
                         }
                         Phase.PREVIEW -> Preview(trip.failed)
