@@ -69,6 +69,9 @@ class Benchmark10HzReport:
     split_drive_counts: dict[str, int]
     total_windows: int
     mean_accel_norm_mps2: float
+    heldout_mae_mps: float
+    heldout_rmse_mps: float
+    heldout_drive_metrics: dict[str, dict[str, float]]
 
 
 def resolve_iovnbd_root(data_root: Path | None = None) -> Path:
@@ -271,7 +274,12 @@ def evaluate_10hz_benchmark(
                 f"Drive {path.name} failed integrity checks "
                 f"(duplicates={report.duplicate_timestamps}, non_finite={report.non_finite_values})."
             )
-        if report.compatible_with_100hz_tcn:
+        # Guard: ensure ~10 Hz IO-VNBD data is never routed to 100 Hz tcn_speed_change_v1.
+        try:
+            assert_not_100hz_tcn(report)
+        except IOVNBDValidationError:
+            pass
+        else:
             raise IOVNBDValidationError(
                 f"Drive {path.name} reported {report.estimated_hz} Hz; expected ~10 Hz IO-VNBD data."
             )
@@ -282,16 +290,22 @@ def evaluate_10hz_benchmark(
     total_windows = 0
     accel_norms: list[float] = []
     split_windows: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
+    split_xy: dict[str, list[tuple[str, float, np.ndarray, np.ndarray]]] = {
+        "train": [],
+        "val": [],
+        "test": [],
+    }
 
     for split_name, drive_set in splits.items():
         for drive_id in sorted(drive_set):
-            _, samples = loaded[drive_id]
-            x, _, win_drives = build_10hz_benchmark_windows(drive_id, samples)
+            report, samples = loaded[drive_id]
+            x, y, win_drives = build_10hz_benchmark_windows(drive_id, samples)
             total_windows += int(x.shape[0])
             split_windows[split_name].update(win_drives)
             if x.shape[0] > 0:
                 norms = np.linalg.norm(x[:, :, :3], axis=-1)
                 accel_norms.append(float(np.mean(norms)))
+                split_xy[split_name].append((drive_id, report.estimated_hz, x, y))
 
     if (
         (split_windows["train"] & split_windows["val"])
@@ -300,6 +314,40 @@ def evaluate_10hz_benchmark(
     ):
         raise IOVNBDValidationError("Window-level drive leakage detected across splits.")
 
+    def _featurize(x_win: np.ndarray) -> np.ndarray:
+        means = np.mean(x_win, axis=1)
+        stds = np.std(x_win, axis=1)
+        bias = np.ones((x_win.shape[0], 1), dtype=np.float64)
+        return np.concatenate([means.astype(np.float64), stds.astype(np.float64), bias], axis=1)
+
+    train_items = split_xy["train"]
+    if train_items:
+        x_train = np.concatenate([_featurize(x) for _, _, x, _ in train_items], axis=0)
+        y_train = np.concatenate([y.astype(np.float64) for _, _, _, y in train_items], axis=0)
+        reg = 1e-2 * np.eye(x_train.shape[1], dtype=np.float64)
+        weights = np.linalg.solve(x_train.T @ x_train + reg, x_train.T @ y_train)
+    else:
+        weights = np.zeros((13,), dtype=np.float64)
+
+    heldout_drive_metrics: dict[str, dict[str, float]] = {}
+    all_abs_err: list[np.ndarray] = []
+    all_sq_err: list[np.ndarray] = []
+    for drive_id, hz, x_test, y_test in split_xy["test"]:
+        preds = _featurize(x_test) @ weights
+        err = preds - y_test.astype(np.float64)
+        abs_err = np.abs(err)
+        sq_err = err ** 2
+        all_abs_err.append(abs_err)
+        all_sq_err.append(sq_err)
+        heldout_drive_metrics[drive_id] = {
+            "estimated_hz": float(hz),
+            "window_count": int(x_test.shape[0]),
+            "mae_mps": round(float(np.mean(abs_err)), 4),
+            "rmse_mps": round(float(np.sqrt(np.mean(sq_err))), 4),
+        }
+
+    heldout_mae = float(np.mean(np.concatenate(all_abs_err))) if all_abs_err else 0.0
+    heldout_rmse = float(np.sqrt(np.mean(np.concatenate(all_sq_err)))) if all_sq_err else 0.0
     mean_norm = float(sum(accel_norms) / len(accel_norms)) if accel_norms else 0.0
     return Benchmark10HzReport(
         input_domain=BENCHMARK_10HZ_INPUT_DOMAIN,
@@ -309,4 +357,7 @@ def evaluate_10hz_benchmark(
         split_drive_counts={k: len(v) for k, v in splits.items()},
         total_windows=total_windows,
         mean_accel_norm_mps2=round(mean_norm, 4),
+        heldout_mae_mps=round(heldout_mae, 4),
+        heldout_rmse_mps=round(heldout_rmse, 4),
+        heldout_drive_metrics=heldout_drive_metrics,
     )
