@@ -69,7 +69,15 @@ def main() -> None:
         return tf.reduce_mean(0.5 * tf.square((y_true - pred_dv) / pred_sig) + tf.math.log(pred_sig))
 
     model.compile(optimizer=tf.keras.optimizers.Adam(1e-3), loss=loss_fn)
-    model.fit(x_train_n, y_train, epochs=25, batch_size=1, verbose=0)
+    callbacks = [
+        tf.keras.callbacks.EarlyStopping(
+            monitor="loss", patience=8, restore_best_weights=True
+        ),
+        tf.keras.callbacks.ReduceLROnPlateau(
+            monitor="loss", factor=0.5, patience=4, min_lr=1e-5
+        ),
+    ]
+    model.fit(x_train_n, y_train, epochs=60, batch_size=8, callbacks=callbacks, verbose=0)
 
     # Held-out evaluation vs zero-change baseline
     preds = np.vstack([model.predict(x_eval_n[i : i + 1], verbose=0) for i in range(len(x_eval_n))])
