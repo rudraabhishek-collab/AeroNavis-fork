@@ -12,6 +12,7 @@ enum class InvalidationReason {
     MOUNT_SLIP,
     PHONE_HANDLING,
     HIGH_RESIDUAL,
+    INVALID_SAMPLE,
     UNAVAILABLE_GNSS
 }
 

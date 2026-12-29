@@ -1,6 +1,7 @@
 package org.aeronavis.app.trip.coordinator
 
 import androidx.room.Room
+import com.aeronavis.core.navigation.quality.FixQualityState
 import com.aeronavis.core.voice.InstructionTranslator
 import com.aeronavis.core.voice.VoiceLanguage
 import com.aeronavis.core.voice.VoiceNavigationCoordinator
@@ -10,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.aeronavis.app.*
+import org.aeronavis.app.trip.estimator.ParkedCheck
 import org.aeronavis.driving.Condition
 import org.aeronavis.driving.Marker
 import org.aeronavis.maps.search.LocalSearch
@@ -102,6 +104,25 @@ class TripCoordinatorTest {
         } finally {
             repo.close()
         }
+    }
+
+    @Test fun parkedStartCancelsCalibrationOnMotionButKeepsRouting() = journey { plan ->
+        val trips = TripController()
+        val id = requireNotNull(trips.startGuidance(plan.copy(parkedAtNs = clock), true, control, { clock }) {
+            Access.READY
+        })
+        assertTrue(trips.attach(id) {})
+        val motion = requireNotNull(trips.motion(id))
+        assertEquals(ParkedCheck.COLLECTING, motion.parkedCheck)
+        val pt = fixes.getValue("C")
+        repeat(3) {
+            clock += 1_000_000_000L
+            trips.location(id, Access.READY, clock, pt.latitude, pt.longitude, 4.0, speed = 2.0)
+        }
+        assertEquals(ParkedCheck.REJECTED, motion.parkedCheck)
+        val active = requireNotNull(trips.state.value.journey).first { it.stage == Stage.GUIDING }
+        assertEquals(listOf("C", "A"), active.route!!.geometryNodes)
+        trips.stop(id)
     }
 
     @Test fun previewWrongTurnRecoveryStopAndRestart() = journey { plan ->
@@ -410,7 +431,10 @@ class TripCoordinatorTest {
                 assertNull(state.instruction)
                 assertNull(state.pending)
             }
-        } finally { owner.stop {} }
+        } finally {
+            owner.stop {}
+            released.await()
+        }
     }
 
     @Test fun halfwayUsesCurrentDirectedLeg() = journey { plan ->
@@ -424,6 +448,102 @@ class TripCoordinatorTest {
             owner.location(clock,start.latitude,(start.longitude+end.longitude)/2,2.0, speed=15.0, course=Math.PI/2)
             assertEquals(live.nextDistanceM!!/2, owner.state.value.nextDistanceM!!,1e-4)
             assertEquals(live.instruction,owner.state.value.instruction)
-        } finally { owner.stop {} }
+        } finally {
+            owner.stop {}
+            released.await()
+        }
+    }
+
+    @Test fun silentSensorsCannotLeaveQualityGood() = journey { plan ->
+        val owner = TripCoordinator("silence", plan, control, { clock }, { true })
+        try {
+            owner.observe("C")
+            owner.state.first { it.stage == Stage.GUIDING }
+            clock += 3_000_000_000L
+            owner.tick()
+            assertEquals(FixQualityState.OUTAGE, owner.qualityState())
+            owner.observe("C", 2)
+            assertEquals(FixQualityState.RECOVERY, owner.qualityState())
+            assertNull(owner.state.value.instruction)
+            owner.observe("C", 1)
+            assertEquals(Stage.GUIDING, owner.state.value.stage)
+        } finally {
+            owner.stop {}
+            released.await()
+        }
+    }
+
+    @Test fun aSingleJumpAcrossAnUnseenLegCannotDeclareArrival() = journey { plan ->
+        val owner = TripCoordinator("skip", plan, control, { clock }, { true })
+        try {
+            owner.observe("D")
+            val route = owner.state.first { it.stage == Stage.GUIDING }.route!!
+            assertEquals(listOf("D", "C", "A"), route.geometryNodes)
+            owner.observe("A", 1)
+            assertEquals(Stage.PAUSED, owner.state.value.stage)
+            assertFalse(owner.totals(clock).arrived)
+            assertNull(owner.state.value.instruction)
+            owner.observe("A", 2)
+            assertEquals(Stage.ARRIVED, owner.state.value.stage)
+        } finally {
+            owner.stop {}
+            released.await()
+        }
+    }
+
+    @Test fun routeMustMatchPinnedEdgeCosts() = journey { plan ->
+        val corrupt = plan.copy(calculate = { ticket ->
+            val reply = plan.calculate(ticket)
+            val leg = reply.route.maneuvers.single().copy(distanceM = 500.0)
+            reply.copy(route = reply.route.copy(maneuvers = listOf(leg), totalDistanceM = 500.0))
+        })
+        val owner = TripCoordinator("cost", corrupt, control, { clock }, { true })
+        try {
+            owner.observe("C")
+            val result = owner.state.first { it.stage == Stage.GUIDING || it.reason == Pause.NO_ROUTE }
+            assertEquals(Pause.NO_ROUTE, result.reason)
+            assertNull(result.instruction)
+        } finally {
+            owner.stop {}
+            released.await()
+        }
+    }
+
+    @Test fun returnToStartOfLegCannotKeepStaleHalfwayDistance() = journey { plan ->
+        val owner = TripCoordinator("reverse", plan, control, { clock }, { true })
+        try {
+            owner.observe("C")
+            val initial = owner.state.first { it.stage == Stage.GUIDING }.nextDistanceM!!
+            val c = fixes.getValue("C")
+            val a = fixes.getValue("A")
+            clock += 1_000_000_000L
+            owner.location(clock, c.latitude, (a.longitude + c.longitude) / 2, 2.0,
+                speed = 15.0, course = Math.PI / 2)
+            assertEquals(initial / 2, owner.state.value.nextDistanceM!!, 1e-4)
+            owner.observe("C", 1)
+            assertEquals(Stage.PAUSED, owner.state.value.stage)
+            assertNull(owner.state.value.nextDistanceM)
+            owner.observe("C", 2)
+            assertEquals(initial, owner.state.value.nextDistanceM!!, 1e-6)
+        } finally {
+            owner.stop {}
+            released.await()
+        }
+    }
+
+    @Test fun stopCleanupPreservesArrivalAndPlannedDistance() = journey { plan ->
+        val owner = TripCoordinator("history", plan, control, { clock }, { true })
+        owner.observe("C")
+        owner.state.first { it.stage == Stage.GUIDING }
+        owner.observe("A", 1)
+        val expected = owner.totals(clock)
+        assertTrue(expected.arrived)
+        assertNotNull(expected.routeM)
+        var captured: TripCoordinator.Totals? = null
+        owner.stop { captured = owner.totals(clock) }
+        released.await()
+        assertEquals(expected, captured)
+        assertEquals(Stage.STOPPED, owner.state.value.stage)
+        assertNull(owner.state.value.lastFix)
     }
 }

@@ -119,4 +119,28 @@ class CarMotionConstraintTest {
         }
         assertTrue(kotlin.math.abs(velConstrained[1]) < kotlin.math.abs(velUnconstrained[1]))
     }
+
+    @Test fun yawAndLeverArmUncertaintyReduceConfidenceInLateralCorrection() {
+        val gate = CarConstraintGateInput(true, true, false, false, 0.0, DoubleArray(3))
+        val result = CarMotionConstraint.applySoftCarConstraint(
+            doubleArrayOf(10.0, 1.0, 0.0), defaultCov(), identityR, doubleArrayOf(2.0, 0.0, 0.0), gate
+        ) as CarConstraintResult.Applied
+        // At identity, lateral measurement = vN - 10*dYaw + 2*dGyroBiasZ.
+        val innovation = 0.5 + 100.0 * 0.01 + 4.0 * 1e-4 + 0.25 * 0.25
+        assertEquals(0.1 / innovation, result.errorState[8], 1e-10)
+        assertEquals(-2e-4 / innovation, result.errorState[14], 1e-10)
+        assertEquals(1.0 - 0.5 / innovation, result.updatedVelocityEnu[1], 1e-10)
+        assertEquals(0.5 - 0.25 / innovation, result.updatedCovariance[4, 4], 1e-10)
+    }
+
+    @Test fun impossibleFramesAndMalformedRatesNeverApplyConstraints() {
+        val gate = CarConstraintGateInput(true, true, false, false, 0.0, DoubleArray(3))
+        for (rotation in listOf(DoubleArray(9), identityR.copyOf().apply { this[8] = -1.0 })) {
+            assertTrue(CarMotionConstraint.applySoftCarConstraint(
+                DoubleArray(3), defaultCov(), rotation, DoubleArray(3), gate
+            ) is CarConstraintResult.Skipped)
+        }
+        assertTrue(CarMotionConstraint.evaluateGate(gate.copy(angularRateBodyRads = DoubleArray(2))) !=
+            CarConstraintSkipReason.NONE)
+    }
 }

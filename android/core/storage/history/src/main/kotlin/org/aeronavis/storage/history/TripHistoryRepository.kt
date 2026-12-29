@@ -64,7 +64,13 @@ class TripHistoryRepository(
         if (!capture.historyEnabledAtStart) {
             return SaveResult.Skipped("History disabled at trip start (default-off)")
         }
-        val elapsedMs = ((metrics.stopElapsedNs - capture.startElapsedNs) / 1_000_000L).coerceAtLeast(0L)
+        if (capture.startElapsedNs < 0 || metrics.stopElapsedNs < capture.startElapsedNs ||
+            metrics.stopUtcMs !in 0..(Long.MAX_VALUE - THIRTY_DAYS_MS) ||
+            !metrics.trackedM.isFinite() || !metrics.estimatedM.isFinite() ||
+            metrics.maxBoundM?.let { !it.isFinite() || it < 0 } == true ||
+            metrics.plannedDistanceM?.let { !it.isFinite() || it < 0 } == true
+        ) return SaveResult.StorageFailed("Invalid trip metrics")
+        val elapsedMs = (metrics.stopElapsedNs - capture.startElapsedNs) / 1_000_000L
         val clampedEstimated = metrics.estimatedM.coerceIn(0.0, metrics.trackedM.coerceAtLeast(0.0))
         val entity = NavigationSessionEntity(
             sessionId = capture.sessionId,
@@ -89,8 +95,9 @@ class TripHistoryRepository(
             else SaveResult.RejectedStaleGeneration("History disabled or consent changed")
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
-        } catch (ex: Exception) {
-            SaveResult.StorageFailed(ex.message ?: "Storage write failed (e.g. disk full)")
+        } catch (_: Exception) {
+            // SQLite errors may contain private paths or query details.
+            SaveResult.StorageFailed("Check device storage and available space.")
         }
     }
 

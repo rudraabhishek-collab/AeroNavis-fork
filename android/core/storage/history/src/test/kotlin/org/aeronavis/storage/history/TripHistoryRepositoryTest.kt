@@ -126,4 +126,18 @@ class TripHistoryRepositoryTest {
         val res = repo.stopAndPersist(cap, TripStopMetrics(5_000L, 4_000_000_000L, 1000.0, 0.0, 0L, 0L, 5.0, "STOP"))
         assertTrue(res is SaveResult.StorageFailed)
     }
+
+    @Test fun invalidMetricsCannotEnterHistory() = kotlinx.coroutines.runBlocking {
+        val repo = TripHistoryRepository(FakeHistoryDao())
+        repo.setHistoryEnabled(true)
+        val stop = TripStopMetrics(5000, 4_000_000_000L, 100.0, 0.0, 0, 0, null, "STOP")
+        for (invalid in listOf(stop.copy(trackedM = Double.NaN),
+            stop.copy(estimatedM = Double.POSITIVE_INFINITY), stop.copy(plannedDistanceM = -1.0),
+            stop.copy(maxBoundM = Double.NaN), stop.copy(stopElapsedNs = -1L),
+            stop.copy(stopUtcMs = Long.MAX_VALUE))) {
+            val capture = repo.beginTrip("CAR", 1000, 0)
+            assertTrue(repo.stopAndPersist(capture, invalid) is SaveResult.StorageFailed)
+        }
+        assertTrue(repo.listSummaries(6000).isEmpty())
+    }
 }

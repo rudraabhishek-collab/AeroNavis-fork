@@ -44,4 +44,15 @@ class RoadHypothesisScorerTest {
         assertEquals(east,scorer.score(listOf(east,edge(100.0,0.0,Math.PI/2)),5.0).hypotheses.single().candidate)
         assertTrue(scorer.score(listOf(edge(0.0,100.0,null),edge(100.0,0.0,null)),5.0).isAmbiguous)
     }
+
+    @Test fun unknownCourseCannotBreakATieAtAnIntersection() {
+        val node = RoadSegmentCandidate("junction", 0.0)
+        val flyover = RoadSegmentCandidate("upper", 1.0, headingDiffRad = 0.0)
+        assertTrue(RoadHypothesisScorer().score(listOf(node, flyover), 8.0).isAmbiguous)
+    }
+
+    @Test fun invalidProjectionCannotBeSelected() {
+        val edge = RoadSegmentCandidate("a", 0.0, toNode = "b", fraction = Double.NaN)
+        assertTrue(RoadHypothesisScorer().score(listOf(edge), 5.0).hypotheses.single().isUnmatched)
+    }
 }

@@ -60,4 +60,18 @@ class GuidancePolicyEngineTest {
         assertEquals(GuidanceReasonCode.MOUNT_INVALIDATED, d.reasonCode)
         assertTrue(d.suppressRerouting)
     }
+
+    @Test fun invalidHorizonAndEmptyCuesCannotAuthorizeGuidance() {
+        val input = GuidancePolicyInput(
+            fixReliable = false, sensorTimingValid = true, mountValid = true,
+            remainingApprovedHorizonS = Double.POSITIVE_INFINITY,
+            candidateManeuvers = listOf("Turn right"), networkAvailable = false
+        )
+        for (invalid in listOf(input, input.copy(fixReliable = true, candidateManeuvers = listOf("  ")))) {
+            val decision = engine.evaluate(invalid)
+            assertEquals(GuidanceMode.PAUSED, decision.mode)
+            assertTrue(decision.suppressRerouting)
+            assertNull(decision.instructionToShow)
+        }
+    }
 }

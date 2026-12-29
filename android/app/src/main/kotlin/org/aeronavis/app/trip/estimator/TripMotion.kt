@@ -1,5 +1,7 @@
 package org.aeronavis.app.trip.estimator
 
+import com.aeronavis.core.fusion.alignment.rest.RestAlignmentEstimator
+import com.aeronavis.core.fusion.alignment.rest.RestImuSample
 import com.aeronavis.core.fusion.nominal.*
 import com.aeronavis.core.sensors.capture.*
 import com.aeronavis.core.sensors.health.*
@@ -9,28 +11,94 @@ import kotlin.math.*
 internal data class MotionHealth(val pairHz: Int = 0, val gaps: Long = 0, val drops: Long = 0,
     val lastNs: Long = -1, val predictions: Long = 0)
 
+internal enum class ParkedCheck { OFF, COLLECTING, READY, REJECTED }
+
+/** One attempt per trip. GNSS speed arrives on the control dispatcher. */
+private class ParkedWindow(private val confirmedNs: Long?) {
+    private val samples = ArrayList<RestImuSample>()
+    @Volatile var status = if (confirmedNs == null) ParkedCheck.OFF else ParkedCheck.COLLECTING
+        private set
+    var bias: DoubleArray? = null
+        private set
+
+    fun invalidate() {
+        if (status == ParkedCheck.OFF) return
+        samples.clear()
+        bias = null
+        status = ParkedCheck.REJECTED
+    }
+
+    fun reportSpeed(speed: Double?) {
+        if (status == ParkedCheck.COLLECTING && speed != null &&
+            (!speed.isFinite() || speed < 0.0 || speed >= 0.5)) invalidate()
+    }
+
+    fun expired(now: Long) = confirmedNs != null && now - confirmedNs !in 0..10_000_000_000L
+
+    fun add(time: Long, force: DoubleArray, rate: DoubleArray) {
+        if (status != ParkedCheck.COLLECTING || confirmedNs == null || time < confirmedNs) return
+        // Five seconds at the monitor's 250 Hz ceiling plus one endpoint.
+        if (samples.size >= 1251 || expired(time)) return invalidate()
+        samples.add(RestImuSample(time, force, rate))
+        if (time - samples.first().measurementTimeNs < 5_000_000_000L) return
+        val result = RestAlignmentEstimator().estimate(samples, driverConfirmedParked = true)
+        samples.clear()
+        bias = result.gyroBiasRadPerSec ?: return invalidate()
+        status = ParkedCheck.READY
+    }
+}
+
 /** Single capture looper. Only qualified alignment can influence guidance. */
-internal class TripMotion(private val owner: TripEstimatorOwner, private val origin: EnuOrigin) {
+internal class TripMotion(
+    private val owner: TripEstimatorOwner,
+    private val origin: EnuOrigin,
+    parkedAtNs: Long? = null
+) {
+    private val window = ParkedWindow(parkedAtNs)
+    val parkedCheck get() = window.status
+    @Synchronized fun reportSpeed(speed: Double?) = window.reportSpeed(speed)
+    @Synchronized fun diagnosticBiasRadPerSec() = prediction?.gyroBiasRadPerSec?.copyOf()
+
     private val timeline = SensorTimeline()
     private val cadence = ImuSource.entries.associateWith { CadenceTracker() }
     private val monitor = SensorHealthMonitor()
     @Volatile var status: HealthEvent? = null
         private set
 
-    fun checkHealth(now: Long, level: ThermalLevel) {
+    private var stopped = false
+
+    // Serialize teardown with the capture looper. quitSafely can drain queued callbacks.
+    @Synchronized fun stop() {
+        stopped = true
+        window.invalidate()
+        prediction = null
+        anchor = null
+        rotations.clear()
+        accel = null
+        gyro = null
+    }
+
+    @Synchronized fun checkHealth(now: Long, level: ThermalLevel) {
+        if (stopped) return
         val a = cadence.getValue(ImuSource.ACCEL)
         val g = cadence.getValue(ImuSource.GYRO)
         val event = monitor.evaluate(HealthInputSnapshot(now,level,a.lastTimestampNs(),g.lastTimestampNs(),
             a.rateHz(now),g.rateHz(now),timelineOverflowCount = health.drops,
             timelineGapCount = health.gaps,alignmentValid = false,
-            freshSamplesObserved = timeline.counters.emittedCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
+            freshSamplesObserved = freshPairs))
         status = event
-        if (event.trackingInvalid) prediction = null
+        if (event.trackingInvalid || (parkedCheck == ParkedCheck.COLLECTING && window.expired(now))) {
+            window.invalidate()
+            prediction = null
+        }
         owner.processEvent(EstimatorEvent.HealthUpdate(owner.sessionId,owner.sessionId,now,event))
     }
     private var accel: CapturedImuSample? = null
     private var gyro: CapturedImuSample? = null
     private val rotations = ArrayDeque<Pair<Long, DoubleArray>>()
+    private var interrupted = false
+    private var discardThroughNs = -1L
+    private var freshPairs = 0
     private var first = -1L
     private var count = 0
     private val propagator = NominalPosePropagator()
@@ -38,14 +106,16 @@ internal class TripMotion(private val owner: TripEstimatorOwner, private val ori
     @Volatile var health = MotionHealth()
         private set
     private data class Anchor(val pose: PublishedPose, val declination: Double)
-    @Volatile private var anchor: Anchor? = null
+    private var anchor: Anchor? = null
 
-    fun anchor(pose: PublishedPose, declinationRad: Double?) {
+    @Synchronized fun anchor(pose: PublishedPose, declinationRad: Double?) {
+        if (stopped) return
         anchor = if (pose.authorizesExactManeuver && declinationRad != null && declinationRad.isFinite())
             Anchor(pose, declinationRad) else null
     }
 
-    fun orientation(t: Long, q: DoubleArray) {
+    @Synchronized fun orientation(t: Long, q: DoubleArray) {
+        if (stopped) return
         if (q.size != 4 || abs(q.sumOf { it*it } - 1.0).let { !it.isFinite() || it > 0.001 }) {
             rotations.clear()
             prediction = null
@@ -56,18 +126,29 @@ internal class TripMotion(private val owner: TripEstimatorOwner, private val ori
     }
 
     private fun interrupt() {
+        // A timeline gap, pair timeout and burst of invalid readings can all
+        // describe one interruption. Only a newly paired observation ends it.
+        if (!interrupted) health = health.copy(pairHz = 0, gaps = health.gaps + 1)
+        window.invalidate()
+        interrupted = true
+        freshPairs = 0
+        cadence.values.forEach { it.clear() }
         accel = null
         gyro = null
         count = 0
         first = -1
         prediction = null
-        health = health.copy(pairHz = 0, gaps = health.gaps + 1)
     }
 
-    fun accept(s: CapturedImuSample) {
+    @Synchronized fun accept(s: CapturedImuSample) {
+        if (stopped) return
         val t = s.measurementTimeNs
+        if (parkedCheck == ParkedCheck.COLLECTING && window.expired(s.arrivalTimeNs)) window.invalidate()
         if (t < 0 || t > s.arrivalTimeNs || s.arrivalTimeNs - t > 200_000_000 ||
             s.accuracy <= 0 || s.values.size < 3 || s.values.any { !it.isFinite() }) {
+            // Older samples can still be queued inside the ordering window.
+            // Never let an invalid future timestamp suppress later valid input.
+            discardThroughNs = maxOf(discardThroughNs, minOf(t, s.arrivalTimeNs))
             interrupt()
             return
         }
@@ -84,6 +165,7 @@ internal class TripMotion(private val owner: TripEstimatorOwner, private val ori
                 interrupt()
                 continue
             }
+            if (item.measurementTimeNs <= discardThroughNs) continue
             val sample = item.payload as CapturedImuSample
             cadence.getValue(sample.source).record(sample.measurementTimeNs)
             if (sample.source == ImuSource.ACCEL) accel = sample else gyro = sample
@@ -95,6 +177,8 @@ internal class TripMotion(private val owner: TripEstimatorOwner, private val ori
             if (health.lastNs >= 0 && time - health.lastNs > 100_000_000) interrupt()
             accel = null
             gyro = null
+            interrupted = false
+            if (freshPairs < Int.MAX_VALUE) freshPairs++
             if (first < 0) first = time
             count++
             val hz = if (time == first) 0 else ((count-1)*1e9/(time-first)).roundToInt()
@@ -105,6 +189,10 @@ internal class TripMotion(private val owner: TripEstimatorOwner, private val ori
             }
             val force = DoubleArray(3) { a.values[it].toDouble() }
             val rate = DoubleArray(3) { g.values[it].toDouble() }
+            if (parkedCheck == ParkedCheck.COLLECTING) {
+                window.add(time, force, rate)
+                if (parkedCheck == ParkedCheck.READY) prediction = null
+            }
             val id = owner.sessionId
             owner.processEvent(EstimatorEvent.ImuPair(id,id,time,force,rate,
                 yawResolved = false, mountStable = false))
@@ -127,7 +215,7 @@ internal class TripMotion(private val owner: TripEstimatorOwner, private val ori
             val s = sin(-fix.declination/2)
             val enu = doubleArrayOf(c*q[0]-s*q[3], c*q[1]-s*q[2], c*q[2]+s*q[1], c*q[3]+s*q[0])
             prediction = NominalState(t, origin, p.positionEnu ?: return, p.velocityEnu ?: return,
-                enu, lastGnssNs = p.timestampNs)
+                enu, gyroBiasRadPerSec = window.bias ?: DoubleArray(3), lastGnssNs = p.timestampNs)
             return
         }
         if (t - prior.timestampNs !in 1..100_000_000L) return interrupt()

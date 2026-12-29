@@ -82,9 +82,11 @@ internal data class LivePlan(
     val origin: EnuOrigin,
     val diagram: LocalDiagram,
     val candidates: (PublishedPose) -> List<RoadSegmentCandidate>,
+    val accepts: (RouteRequest, RouteResult) -> Boolean,
     val calculate: suspend (Ticket) -> Reply,
     val healthy: () -> Boolean,
     val translation: TripTranslation? = null,
+    val parkedAtNs: Long? = null,
     val release: suspend () -> Unit
 )
 
@@ -105,7 +107,7 @@ internal class TripCoordinator(
     private val policy = GuidancePolicyEngine()
     private val scorer = RoadHypothesisScorer()
     private val estimator = TripEstimatorOwner(id, plan.origin)
-    val motion = TripMotion(estimator, plan.origin)
+    val motion = TripMotion(estimator, plan.origin, plan.parkedAtNs)
     fun qualityState() = estimator.uiPoseFlow.value.fixQuality
     private var sequence = plan.previewId
     private var pending: Ticket? = null
@@ -134,7 +136,9 @@ internal class TripCoordinator(
         (time - it - quality.outageTimeoutNs).coerceAtLeast(0)
     } ?: 0L
 
-    fun totals(time: Long) = Totals(tracked, (time - startedAt - knownNs).coerceAtLeast(0) / 1_000_000,
+    private var finalTotals: Totals? = null
+
+    fun totals(time: Long) = finalTotals ?: Totals(tracked, (time - startedAt - knownNs).coerceAtLeast(0) / 1_000_000,
         (outageNs + lostUntil(time)) / 1_000_000, maxBound, state.value.route?.totalDistanceM,
         state.value.stage == Stage.ARRIVED)
 
@@ -146,6 +150,7 @@ internal class TripCoordinator(
         if (!authorized() || time < startedAt || !fresh(time) || latitude !in -90.0..90.0 || longitude !in -180.0..180.0 ||
             !accuracy.isFinite() || accuracy <= 0
         ) return pause(Pause.POSITION)
+        motion.reportSpeed(speed)
         if (accuracy > quality.maxGoodAccuracyM) {
             return pause(if (mutable.value.lastFix == null) Pause.POSITION else Pause.WEAK)
         }
@@ -180,7 +185,6 @@ internal class TripCoordinator(
             // Do not synthesize a start node, arrival or a reroute from a mid-edge projection.
             if (step == null || step.fromNode != node || step.toNode != candidateRoad.toNode || pending != null)
                 return pause(Pause.AMBIGUOUS)
-            along = maxOf(along, candidateRoad.fraction)
         }
         if (node != road) {
             if (pending != null) pause(Pause.POSITION)
@@ -216,15 +220,30 @@ internal class TripCoordinator(
             if (policy.permitsReroute(true, consecutive)) dispatch(node, time, Purpose.REROUTE)
             return
         }
+        // Use actual diagram coordinates for the uncertainty check. Pilot edge costs
+        // are synthetic and must never be compared to a GNSS error in metres.
+        val fraction = candidateRoad.fraction
+        val backtrack = index == progress && fraction < along && route.maneuvers.getOrNull(index)?.let { step ->
+            val a = plan.diagram.nodes.getValue(step.fromNode)
+            val b = plan.diagram.nodes.getValue(step.toNode)
+            (along - fraction) * kotlin.math.hypot(b.east - a.east, b.north - a.north) > radius
+        } == true
+        if ((index > progress + 1 || backtrack) && current.stage != Stage.PAUSED) {
+            cancelTranslation()
+            consecutive = 1
+            mutable.value = current.copy(stage = Stage.PAUSED, reason = Pause.AMBIGUOUS,
+                instruction = null, translation = null, nextDistanceM = null)
+            return
+        }
         if (current.stage == Stage.PAUSED && consecutive < quality.recoveryRequiredFixes) {
             mutable.value = current
             return
         }
-        guide(route, index, current)
+        guide(route, index, current, fraction)
     }
 
-    private fun guide(route: RouteResult, index: Int, current: Journey = mutable.value) {
-        if (index != progress || current.route?.requestId != route.requestId) along = 0.0
+    private fun guide(route: RouteResult, index: Int, current: Journey = mutable.value, fraction: Double = 0.0) {
+        along = fraction
         progress = index
         val instruction = route.maneuvers.getOrNull(index)?.instruction
         // The fixture only supplies satellite fixes. No mounted sensor contributes to this cue.
@@ -311,15 +330,7 @@ internal class TripCoordinator(
         if (!authorized() || !fresh(lastObservation) || !fresh(ticket.poseNs) || road != request.startNode)
             return pause(Pause.POSITION)
         if (!plan.healthy()) return pause(Pause.REGION)
-        if (route == null || route.status != RouteStatus.SUCCESS ||
-            route.geometryNodes.firstOrNull() != road || route.geometryNodes.lastOrNull() != plan.destination ||
-            route.maneuvers.size != route.geometryNodes.size - 1 ||
-            !route.totalDistanceM.isFinite() || route.totalDistanceM < 0 ||
-            route.maneuvers.withIndex().any { (i, step) ->
-                step.fromNode != route.geometryNodes[i] || step.toNode != route.geometryNodes[i + 1] ||
-                    !step.distanceM.isFinite() || step.distanceM < 0 || step.instruction.isBlank()
-            }
-        ) {
+        if (route == null || !plan.accepts(request, route)) {
             failedOrigin = request.startNode
             return pause(Pause.NO_ROUTE)
         }
@@ -328,6 +339,7 @@ internal class TripCoordinator(
 
     fun tick() {
         if (stopped || mutable.value.stage == Stage.ARRIVED) return
+        estimator.tick(now())
         if (!plan.healthy()) return pause(Pause.REGION)
         if (!authorized() || lastObservation >= 0 && !fresh(lastObservation) ||
             pending?.let { !fresh(it.poseNs) } == true) return pause(Pause.POSITION)
@@ -353,12 +365,14 @@ internal class TripCoordinator(
 
     fun stop(detach: () -> Unit) {
         if (stopped) return
+        // Detach reads the receipt after STOPPED clears the route and last location.
+        finalTotals = totals(now())
         stopped = true
         mutable.value = Journey(id, plan.pack, Stage.STOPPED, diagram = plan.diagram)
         cancelPending()
         cancelTranslation()
         workers.cancel()
-        motion.anchor(estimator.uiPoseFlow.value, null)
+        motion.stop()
         try { detach() } finally {
             CoroutineScope(Dispatchers.IO).launch {
                 workers.join()

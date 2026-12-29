@@ -96,7 +96,7 @@ internal class PilotGraph(private val snapshot: Snapshot, junctions: Map<String,
                 com.aeronavis.core.navigation.matching.projectRoad(from,to,a.east,a.north,b.east,b.north,
                     position[0],position[1],course)
             }
-        }, calculate = { ticket ->
+        }, accepts = router::accepts, calculate = { ticket ->
             Reply(pack, router.submitRequest(ticket.request))
         }, healthy = {
             graph.isRegularFile() && directory.resolve("manifest.json").isRegularFile() &&

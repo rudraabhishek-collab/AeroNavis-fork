@@ -1,5 +1,69 @@
 # Test and accuracy validation
 
+## Parked calibration integration · local changes on 0b6a5e8
+
+The debug pilot now connects explicit confirmation to the existing rest estimator through TripMotion. [Operation and assumptions](../../android/TRIP_SERVICE.md#optional-parked-gyro-check). Previously no trip path collected a rest window.
+
+- TripEstimatorOwnerTest feeds controlled 100 Hz sensor pairs through the timeline and periodic health checks. A 0.01 rad/s gyro offset reaches the diagnostic prediction. Guidance stays satellite-only with zero car constraints. Invalid accuracy clears the correction. Additional cases cover ordinary startup, stale confirmation, speed, stall and callbacks after stop.
+- TripCoordinatorTest.parkedStartCancelsCalibrationOnMotionButKeepsRouting uses the local pilot archive, preview, controller and coordinator. A 2 m/s speed report cancels the check. The C → A route still reaches guidance. This fixture uses synthetic geometry.
+- Repeated both Gradle commands below with SDK 36. The offline run covered 619 tasks, the ordinary run 591 including incremental tasks. XML results show 216 executions and 180 distinct class/method pairs, no failures, errors or skips. Overlapping host suites passed for release journey (21), privacy (18), region manager (7), search (9), preview (9), driving (4) and coordinator (19). The 46 focused JVM tests also passed. All 173 compared build inputs matched. Debug, instrumentation and unsigned release APKs assembled. Both APK baseline checks passed. App and renderer debug lint found no issues. Root pytest passed 160 tests and 47 subtests. Ruff and git diff --check passed. JVM native access and Unsafe warnings remain.
+- Device UI interaction, real capture timing, moving alignment, outage accuracy and production packs remain unverified. No instrumentation or field run was executed in this pass.
+
+## Car estimator follow-up on 0b6a5e8 · local edits
+
+The two Gradle commands recorded below passed with SDK 36. The final offline run covered 619 tasks and the ordinary build 591, including incremental tasks. XML reports contain 211 executions (48 in the coordinator harness), 177 distinct class and method pairs, zero failed, skipped or errored. The seven host suites below passed with unchanged counts. The 44 focused JVM checks overlap those results. Debug, instrumentation and unsigned release APKs assembled. Both baseline APK checks passed. App and renderer debug lint were clean. All 173 compared Android and audit source, test and configuration files matched the build copy. Root pytest passed 160 tests and 47 subtests. Ruff, pip check and git diff --check passed. The test environment lacked the Ruff module, so the installed ruff executable was used. JVM native-access and deprecated Unsafe warnings remain.
+
+| Controlled regression | Observed before correction | Verified behavior |
+|---|---|---|
+| TripEstimatorOwnerTest, level northbound at 5 m/s, 50 × 10 ms | Identity attitude made north lateral and reduced speed to about 0.000019 m/s. | Moving course seeds ENU yaw. Northbound speed stays at 5 m/s. Missing course or low speed keeps the aligned fixture out of fused mode until fresh moving course. |
+| CarMotionConstraintTest, lateral velocity and 2 m lever arm | Velocity-only Jacobian produced 0.11111 m/s. Invalid frames could enter correction. | [Analytical check](../../android/core/fusion/covariance/COVARIANCE_DESIGN.md) gives 0.68008 m/s. Tests check attitude, bias, posterior variance, reflected and zero frames and short rate vectors. |
+| RestAlignmentEstimatorTest, five seconds at 1 rad/s | Constant turning passed the variance check as parked bias. | Reject a mean rate magnitude over 0.05 rad/s. This provisional ceiling follows the straight-motion threshold and still requires parked confirmation. |
+| TripEstimatorOwnerTest, sensor stall or rejected GNSS spike | A healthy fused reason survived the transition. | Health labels derive from the valid current mode and good fix quality. Rejected fixes suppress them. |
+
+These are software fixtures. No device instrumentation, field runs, production map pack or live provider calls were executed in this pass. Live guidance remains satellite-only. Release remains on hold.
+
+## Navigation and history follow-up on 0b6a5e8
+
+This section records the preceding local run. The fixes address pilot behavior. Release remains on hold.
+
+| Failure reproduced | Correction and regression evidence |
+|---|---|
+| A single jump D → A skipped C and reported arrival. Returning to the start of C → A retained the halfway distance. | TripCoordinator waits for three consistent matched fixes after a skipped junction or significant reverse progress. It clears the cue and recomputes the leg fraction. See aSingleJumpAcrossAnUnseenLegCannotDeclareArrival and returnToStartOfLegCannotKeepStaleHalfwayDistance. |
+| The worker could replace a 2 m synthetic leg with 500 m and still start guidance. | LocalCarRouter.accepts checks directed edges, access, forbidden turns, individual costs, total and identity against the pinned graph. See routeMustMatchPinnedEdgeCosts and workerRouteMustRespectGraphAndRestrictions. |
+| An unknown heading could decide a fork. A NaN segment fraction could win. | RoadHypothesisScorer compares headings only with complete course evidence and screens projected fractions. See RoadHypothesisScorerTest. |
+| Silent sensors left GOOD visible. The first delayed IMU callback could publish an expired satellite pose. | TripEstimatorOwner.tick expires quality without callbacks. publish withholds stale satellite coordinates. See silentSensorsCannotLeaveQualityGood and staleSatellitePoseCannotBePublishedAsValidByALaterImuPair. |
+| One interruption inflated gap counts, and pre-failure samples could restore cadence. | TripMotion clears cadence, counts one gap until fresh pairing, and discards buffered readings through the failed observation. See interruptionCountsOnceAndAnUnreliableBurstCannotRestoreCadence. |
+| Stop cleared the arrival flag and planned distance before service cleanup. Invalid metrics entered history. Reads could mask a committed write. | TripCoordinator freezes totals before detaching. TripHistoryRepository checks finite values and expiry arithmetic. SummaryController.finish saves without loading unrelated history. History retry reloads only. See stopCleanupPreservesArrivalAndPlannedDistance, invalidMetricsCannotEnterHistory and SummaryControllerTest. |
+
+The initial combined run found that the privacy fixture lacked the newly required graph validator. It now uses the same LocalCarRouter check. Repeated the Android command in the next section, then ran the following from the isolated android directory with SDK 36 and the cached dependencies.
+
+```sh
+./gradlew --max-workers=2 --offline --continue --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease testDebugUnitTest :core:storage:history:test :feature:summary:test :trip-coordinator-tests:test :app:lintDebug :core:maps:renderer:assembleDebug :core:maps:renderer:lintDebug
+python3 app/release/check_baseline.py app/build/outputs/apk/{debug,release}/*.apk
+```
+
+Both Gradle invocations passed. The XML reports contain 204 executions including 46 in the coordinator harness, 172 distinct class and method pairs, no failures, errors or skips. Separate overlapping host runs passed for release journey (20), privacy/device audit (18), region management (7), search (9), preview (9), driving (4) and offline coordinator (18). The audit runs on the host. The APKs assembled, both baseline checks passed and app and renderer debug lint reported no issues. Compared 173 source, configuration and test files against the build copy byte for byte. Root Python tests passed (160 plus 47 subtests), as did Ruff, pip check and git diff --check. Host SQLite native access warnings remain.
+
+No field recording, surveyed pack, live voice provider, new instrumentation execution or Android ML deployment was validated here. Three observations can still share a systematic GNSS error. Pilot edge costs are synthetic. Keeping satellite-only guidance does not establish tunnel accuracy.
+
+## Quality follow-up on 0b6a5e8 · local edits
+
+- The previous KITTI script wrote directly into Android assets even when the zero-change reference won. The historical MAEs were 2.3264 and 1.7606 m/s. The [new research checks](../../ml/README.md) reject that outcome. A controlled three-drive OXTS fixture exercised actual TensorFlow training, conversion and LiteRT CPU inference. Two isolated exports produced the same 9,152-byte candidate. Output stayed outside Android. This does not qualify the separate synthetic checkpoint, KITTI field performance or Android inference. TensorFlow warned about missing runtime version metadata.
+- An intermediate experiment incorrectly accumulated overlapping windows as independent two-second intervals. Discard its trajectory result. The corrected evaluation uses non-overlapping windows. No model was promoted.
+- Nine sampling regressions failed before the fixes, including a one-second gap hidden by a 100 Hz mean. Three Kotlin alignment tests failed on the prior code. For a phone-forward vector (2, 2), the phone-to-vehicle rotation is −45 degrees. Its second row gives zero lateral acceleration. The previous sign yielded about 2.83 m/s². Rest calibration now rejects discontinuities over 100 ms, invalid vectors and mean acceleration outside ±10% of standard gravity. This coarse sanity check does not prove the vehicle is parked. The user confirmation requirement remains.
+- The guidance regression reproduced acceptance of an infinite horizon. Invalid horizons cannot enable estimated guidance and blank instructions cannot enable active guidance. The application still requires verified mounting before inertial guidance can be enabled. No outage allowance was increased.
+- An oversized mock voice response previously consumed all five 1 MB chunks. The proxy now rejects the fourth chunk before reading the fifth. Tests used ASGI and a mock provider.
+- Local Python 3.12 run of `python -m pytest -q -ra` passed 160 tests and 47 subtests. `ruff check .`, `python -m pip check`, `git diff --check` and the ten remediation input hashes passed. GitHub Actions have not run for these edits.
+- In an isolated source copy the first Gradle run failed on a stale cached path to android.jar. Restoring the temporary SDK path and using a fresh daemon resolved it. The Android tasks below passed with 150 XML tests, zero skipped and zero failed. The seven additional host suites reported 15, 15, 9, 7, 4, 9 and 13 passes with overlap. App and renderer debug lint were clean. JVM native-access warnings remain. Debug, instrumentation and unsigned release APKs assembled. No new instrumentation or physical drives were run.
+
+```sh
+cd android
+./gradlew --no-daemon --offline --max-workers=2 --continue -I app/release/release.gradle -I ../docs/validation/device-audit/audit.gradle :trip-coordinator-tests:releaseJourney :device-audit:audit :feature:region-manager:offlineTest :core:maps:search:offlineTest :feature:preview:offlineTest :feature:driving:offlineTest :trip-coordinator-tests:offlineTest :core:storage:regions:test :core:storage:transfer:test :feature:diagnostics:test :feature:voice-search:test :feature:summary:test :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease testDebugUnitTest :core:storage:history:test :app:lintDebug :core:maps:renderer:assembleDebug :core:maps:renderer:testDebugUnitTest :core:maps:renderer:lintDebug
+python3 app/release/check_baseline.py app/build/outputs/apk/{debug,release}/*.apk
+```
+
+The APK check passed on both variants. It screens model filenames and LiteRT headers in raw resources and assets. It cannot establish arbitrary binary provenance. Real map provisioning, road matching, calibrated mounted fusion, live voice, device profiling and physical qualification remain open.
+
 ## Remediation update · 29 December 2026 · local changes only
 
 All results in this section refer to the local remediation tree, not GitHub. Earlier logs below describe the unmodified baseline. Gradle ran in a private disposable copy populated from tracked and new source files, excluding bin directories, reports and the pre-existing generated v1 Room schema. Gradle clean ran there only. Java 25, Gradle 9.1.0, Android platform 36 and build tools 36.0.0. A fresh run needs the Android SDK and a populated Gradle cache or an online dependency resolution pass. The auxiliary host runners use macOS sandbox-exec.

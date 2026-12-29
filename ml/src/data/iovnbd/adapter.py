@@ -12,6 +12,7 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
+from ml.src.data.cadence import checked_rate
 
 REQUIRED_SMARTPHONE_COLUMNS = (
     "timestamp",
@@ -98,25 +99,23 @@ def load_iovnbd_drive(
     with csv_path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         fieldnames = tuple(reader.fieldnames or ())
-        missing = [col for col in required_columns if col not in fieldnames]
+        if len(set(fieldnames)) != len(fieldnames):
+            raise IOVNBDValidationError("Duplicate CSV columns")
+        required = set(REQUIRED_SMARTPHONE_COLUMNS).union(required_columns)
+        missing = sorted(required.difference(fieldnames))
         if missing:
-            raise IOVNBDValidationError(
-                f"Missing required columns in {csv_path.name}: {missing}"
-            )
+            raise IOVNBDValidationError(f"Missing required columns in {csv_path.name}: {missing}")
         has_speed = "speed_mps" in fieldnames
 
         samples: list[IOVNBDSample] = []
         timestamps: list[float] = []
         non_finite = 0
         for row in reader:
-            ts = float(row["timestamp"])
-            ax = float(row["accel_x"])
-            ay = float(row["accel_y"])
-            az = float(row["accel_z"])
-            gx = float(row["gyro_x"])
-            gy = float(row["gyro_y"])
-            gz = float(row["gyro_z"])
-            spd = float(row["speed_mps"]) if has_speed and row["speed_mps"] != "" else None
+            try:
+                ts, ax, ay, az, gx, gy, gz = (float(row[key]) for key in REQUIRED_SMARTPHONE_COLUMNS)
+                spd = float(row["speed_mps"]) if has_speed and row["speed_mps"] != "" else None
+            except (TypeError, ValueError) as exc:
+                raise IOVNBDValidationError(f"Invalid numeric value at row {reader.line_num}") from exc
             vals = (ts, ax, ay, az, gx, gy, gz) + ((spd,) if spd is not None else ())
             non_finite += sum(1 for v in vals if not math.isfinite(v))
             timestamps.append(ts)
@@ -134,9 +133,7 @@ def load_iovnbd_drive(
             )
 
     if len(timestamps) < 2:
-        raise IOVNBDValidationError(
-            f"Insufficient rows ({len(timestamps)}) in {csv_path.name}"
-        )
+        raise IOVNBDValidationError(f"Insufficient rows ({len(timestamps)}) in {csv_path.name}")
 
     duplicates = len(timestamps) - len(set(timestamps))
     deltas = [
@@ -148,7 +145,10 @@ def load_iovnbd_drive(
     estimated_hz = (1.0 / mean_dt) if mean_dt > 0.0 else 0.0
 
     # AeroNavis tcn_speed_change_v1 requires 100 Hz (normalized_vehicle_flu_100hz).
-    compatible_100hz = abs(estimated_hz - 100.0) <= 5.0
+    compatible_100hz = False
+    if not non_finite and not duplicates and abs(estimated_hz - 100.0) <= 5.0:
+        checked_rate(timestamps, 100, 5, IOVNBDValidationError)
+        compatible_100hz = True
 
     report = IOVNBDDriveReport(
         file_name=csv_path.name,
@@ -198,6 +198,7 @@ def build_10hz_benchmark_windows(
             [],
         )
 
+    checked_rate((s.timestamp_s for s in samples), 10, 1, IOVNBDValidationError)
     windows: list[np.ndarray] = []
     targets: list[float] = []
     drive_ids: list[str] = []
@@ -209,7 +210,11 @@ def build_10hz_benchmark_windows(
         )
         windows.append(arr)
         s0, s1 = chunk[0].speed_mps, chunk[-1].speed_mps
-        targets.append(float(s1 - s0) if (s0 is not None and s1 is not None) else 0.0)
+        if s0 is None or s1 is None or not math.isfinite(s1 - s0):
+            raise IOVNBDValidationError("Missing or invalid speed label")
+        if not np.isfinite(arr).all() or abs(s1 - s0) > np.finfo(np.float32).max:
+            raise IOVNBDValidationError("Unrepresentable benchmark sample")
+        targets.append(s1 - s0)
         drive_ids.append(drive_id)
 
     return np.stack(windows, axis=0), np.asarray(targets, dtype=np.float32), drive_ids
@@ -222,8 +227,12 @@ def split_drives_by_session(
     seed: int = 42,
 ) -> dict[str, set[str]]:
     """Split complete drives/sessions into train/val/test with zero window leakage."""
+    if not (0 < train_ratio < 1 and 0 < val_ratio < 1 and train_ratio + val_ratio < 1):
+        raise IOVNBDValidationError("Require positive train, validation and test proportions")
     if len(drive_ids) < 3:
-        raise IOVNBDValidationError("At least 3 independent drives are required for train/val/test split.")
+        raise IOVNBDValidationError(
+            "At least 3 independent drives are required for train/val/test split."
+        )
     if len(set(drive_ids)) != len(drive_ids):
         raise IOVNBDValidationError("Duplicate drive IDs detected before splitting.")
 
@@ -264,6 +273,7 @@ def evaluate_10hz_benchmark(
         )
 
     loaded: dict[str, tuple[IOVNBDDriveReport, tuple[IOVNBDSample, ...]]] = {}
+    recordings = set()
     for path in csv_files:
         report, samples = load_iovnbd_drive(path)
         if report.non_finite_values > 0 or report.duplicate_timestamps > 0:
@@ -275,6 +285,14 @@ def evaluate_10hz_benchmark(
             raise IOVNBDValidationError(
                 f"Drive {path.name} reported {report.estimated_hz} Hz; expected ~10 Hz IO-VNBD data."
             )
+        # Session names, timestamps and labels can change on re-export.
+        # Compare the measured IMU channels independently of those fields.
+        identity = tuple(
+            (s.accel_x, s.accel_y, s.accel_z, s.gyro_x, s.gyro_y, s.gyro_z) for s in samples
+        )
+        if len(samples) < BENCHMARK_10HZ_WINDOW_SIZE or identity in recordings:
+            raise IOVNBDValidationError(f"Short or duplicated recording: {path.name}")
+        recordings.add(identity)
         loaded[path.stem] = (report, samples)
 
     splits = split_drives_by_session(list(loaded.keys()), seed=seed)

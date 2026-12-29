@@ -25,12 +25,14 @@ class GuidancePolicyEngine(
             return GuidanceDecision(GuidanceMode.PAUSED, GuidanceReasonCode.AMBIGUOUS_FORK, true, null)
         }
 
-        val commonInstruction = distinctManeuvers.firstOrNull()
+        val commonInstruction = distinctManeuvers.firstOrNull()?.takeIf { it.isNotBlank() }
         if (input.fixReliable && commonInstruction != null) {
             return GuidanceDecision(GuidanceMode.ACTIVE, GuidanceReasonCode.HEALTHY, suppressReroute, commonInstruction)
         }
 
-        if (!input.satelliteOnly && input.remainingApprovedHorizonS > 0.0 && commonInstruction != null) {
+        if (!input.satelliteOnly && input.remainingApprovedHorizonS.isFinite() &&
+            input.remainingApprovedHorizonS > 0.0 && commonInstruction != null
+        ) {
             return GuidanceDecision(GuidanceMode.ESTIMATED, GuidanceReasonCode.COMMON_ESTIMATED_MANEUVER, true, commonInstruction)
         }
 

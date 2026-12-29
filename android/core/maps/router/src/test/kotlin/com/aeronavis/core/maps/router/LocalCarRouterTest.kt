@@ -48,4 +48,20 @@ class LocalCarRouterTest {
         assertEquals(listOf("a","c","b","d"),result.geometryNodes)
         assertEquals(3.0,result.maneuvers.sumOf { it.distanceM },0.0)
     }
+
+    @Test fun workerRouteMustRespectGraphAndRestrictions() {
+        val request = RouteRequest("trip", 1, "v", "A", "C")
+        val legal = router.submitRequest(request)
+        assertEquals(true, router.accepts(request, legal))
+        assertEquals(false, router.accepts(request, legal.copy(totalDistanceM = 123.0)))
+        val banned = legal.copy(
+            geometryNodes = listOf("A", "B", "C"),
+            maneuvers = listOf(legal.maneuvers.first(), Maneuver("Go", 100.0, "B", "C")),
+            totalDistanceM = 200.0
+        )
+        assertEquals(false, router.accepts(request, banned))
+        val missing = legal.copy(geometryNodes = listOf("A", "C"),
+            maneuvers = listOf(Maneuver("Go", 100.0, "A", "C")), totalDistanceM = 100.0)
+        assertEquals(false, router.accepts(request, missing))
+    }
 }

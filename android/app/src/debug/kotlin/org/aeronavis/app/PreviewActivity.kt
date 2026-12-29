@@ -69,11 +69,21 @@ class PreviewActivity : ComponentActivity() {
                 val language = deviceTranslationLanguage()
                 var speak by remember { mutableStateOf(false) }
                 val proxy = BuildConfig.VOICE_PROXY_ORIGIN
+                fun start(parkedAtNs: Long? = null) {
+                    model.requestStartGuidance(
+                        currentLocationRequirement(), state.route?.requestId, language.takeIf { translate }, parkedAtNs
+                    ) { lifecycle.currentState == Lifecycle.State.RESUMED }
+                }
                 if (journey != null) {
                     if (speak) SpokenGuidance(journey, proxy)
                     ActiveDrive(journey)
                 } else if (!historyPanel()) PreviewScreen(state, beforeStart = {
                     if (state.routePhase == PreviewPhase.READY) {
+                        androidx.compose.material3.TextButton(onClick = { start(SystemClock.elapsedRealtimeNanos()) }) {
+                            androidx.compose.material3.Text(
+                                "I’m parked with the phone mounted. Start guidance and check the gyro. Stay still for 5 seconds."
+                            )
+                        }
                         androidx.compose.material3.TextButton(onClick = { speak = !speak }) {
                             androidx.compose.material3.Text(if (speak) "Mute directions" else if (proxy.isEmpty())
                                 "Speak directions locally" else "Speak directions via Sarvam when online or locally offline")
@@ -93,9 +103,7 @@ class PreviewActivity : ComponentActivity() {
                         PreviewAction.OpenLocationSettings -> startActivity(
                             Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                         )
-                        PreviewAction.StartGuidance -> model.requestStartGuidance(
-                            currentLocationRequirement(), state.route?.requestId, language.takeIf { translate }
-                        ) { lifecycle.currentState == Lifecycle.State.RESUMED }
+                        PreviewAction.StartGuidance -> start()
                         else -> model.handle(action)
                     }
                 }
@@ -233,7 +241,8 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun requestStartGuidance(
-        access: LocationRequirement, requestId: Long?, language: VoiceLanguage?, visible: () -> Boolean
+        access: LocationRequirement, requestId: Long?, language: VoiceLanguage?,
+        parkedAtNs: Long?, visible: () -> Boolean
     ) {
         val ctrl = controller ?: return
         val repo = repository ?: return
@@ -259,7 +268,7 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
                 val plan = graph.plan(ctrl.state.value, requestId) {
                     try { acquired.close() } finally { done.complete(Unit) }
                 } ?: error("Preview changed")
-                val configured = plan.copy(translation = language?.let { app.tripTranslation(it) })
+                val configured = plan.copy(translation = language?.let { app.tripTranslation(it) }, parkedAtNs = parkedAtNs)
                 val id = trips.startGuidance(configured, visible(), Dispatchers.Main.immediate,
                     SystemClock::elapsedRealtimeNanos, app::locationAccess) ?: return@launch
                 handedOff = true

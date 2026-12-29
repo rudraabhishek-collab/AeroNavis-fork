@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
 import numpy as np
 
+from ml.src.data.cadence import checked_rate
 
 # Official KITTI OXTS data/*.txt 0-based column indices:
 # 8: vf (forward velocity, m/s)
@@ -58,8 +59,14 @@ def _parse_kitti_timestamp(raw: str) -> float:
     # KITTI timestamps: YYYY-MM-DD HH:MM:SS.fffffffff -> truncate to microseconds
     if "." in text:
         head, frac = text.split(".", 1)
+        if not frac.isdigit() or len(frac) > 9:
+            raise KittiValidationError("Invalid fractional timestamp")
         text = f"{head}.{frac[:6].ljust(6, '0')}"
-    return datetime.fromisoformat(text).timestamp()
+    try:
+        # A fixed epoch keeps differences independent of host timezone and DST.
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError as exc:
+        raise KittiValidationError("Malformed KITTI timestamp") from exc
 
 
 def load_kitti_oxts_sequence(oxts_dir: Path) -> KittiSequenceReport:
@@ -78,7 +85,9 @@ def load_kitti_oxts_sequence(oxts_dir: Path) -> KittiSequenceReport:
 
     samples: list[KittiOxtsSample] = []
     prev_t: float | None = None
-    for ts_line, df in zip(raw_ts, data_files):
+    for index, (ts_line, df) in enumerate(zip(raw_ts, data_files)):
+        if df.stem != f"{index:010d}":
+            raise KittiValidationError(f"Missing or misnumbered OXTS sample {index}")
         t_s = _parse_kitti_timestamp(ts_line)
         if prev_t is not None and t_s <= prev_t:
             raise KittiValidationError(f"Non-monotonic timestamp in {oxts_dir}: {t_s} <= {prev_t}")
@@ -87,7 +96,12 @@ def load_kitti_oxts_sequence(oxts_dir: Path) -> KittiSequenceReport:
         parts = df.read_text(encoding="utf-8").strip().split()
         if len(parts) < _MIN_OXTS_COLS:
             raise KittiValidationError(f"Expected >= {_MIN_OXTS_COLS} cols in {df.name}")
-        vals = [float(parts[i]) for i in (_AX_IDX, _AY_IDX, _AZ_IDX, _WX_IDX, _WY_IDX, _WZ_IDX, _VF_IDX)]
+        try:
+            vals = [
+                float(parts[i]) for i in (_AX_IDX, _AY_IDX, _AZ_IDX, _WX_IDX, _WY_IDX, _WZ_IDX, _VF_IDX)
+            ]
+        except ValueError as exc:
+            raise KittiValidationError(f"Malformed OXTS value in {df.name}") from exc
         if not all(math.isfinite(v) for v in vals):
             raise KittiValidationError(f"Non-finite OXTS value in {df.name}")
 
@@ -104,12 +118,7 @@ def load_kitti_oxts_sequence(oxts_dir: Path) -> KittiSequenceReport:
             )
         )
 
-    deltas = [samples[i].timestamp_s - samples[i - 1].timestamp_s for i in range(1, len(samples))]
-    estimated_hz = 1.0 / (sum(deltas) / len(deltas))
-    if abs(estimated_hz - 100.0) > 5.0:
-        raise KittiValidationError(
-            f"Sequence {oxts_dir.name} is {estimated_hz:.2f} Hz, not genuine 100 Hz"
-        )
+    estimated_hz = checked_rate((s.timestamp_s for s in samples), 100, 5, KittiValidationError)
 
     return KittiSequenceReport(
         sequence_name=oxts_dir.parent.name,
@@ -125,26 +134,34 @@ def build_causal_windows(
     stride: int = 20,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Build causal [N, 200, 6] IMU windows and [N, 1] delta_v_forward_mps labels."""
+    if window_size < 2 or stride < 1:
+        raise KittiValidationError("Require at least two samples and positive stride")
+    if len(samples) >= 2:
+        checked_rate((s.timestamp_s for s in samples), 100, 5, KittiValidationError)
     if len(samples) < window_size:
         return np.empty((0, window_size, 6), dtype=np.float32), np.empty((0, 1), dtype=np.float32)
 
-    xs: list[list[list[float]]] = []
-    ys: list[list[float]] = []
-    for start in range(0, len(samples) - window_size + 1, stride):
-        win = samples[start : start + window_size]
-        xs.append(
-            [
-                [
-                    s.accel_x_mps2,
-                    s.accel_y_mps2,
-                    s.accel_z_mps2,
-                    s.gyro_x_rads,
-                    s.gyro_y_rads,
-                    s.gyro_z_rads,
-                ]
-                for s in win
-            ]
-        )
-        ys.append([win[-1].vf_mps - win[0].vf_mps])
-
-    return np.asarray(xs, dtype=np.float32), np.asarray(ys, dtype=np.float32)
+    # Materialize each sample once, then take causal views before packing float32 tensors.
+    rows = np.asarray(
+        [
+            (
+                s.accel_x_mps2,
+                s.accel_y_mps2,
+                s.accel_z_mps2,
+                s.gyro_x_rads,
+                s.gyro_y_rads,
+                s.gyro_z_rads,
+                s.vf_mps,
+            )
+            for s in samples
+        ],
+        dtype=np.float64,
+    )
+    if not np.isfinite(rows).all() or np.any(np.abs(rows) > np.finfo(np.float32).max):
+        raise KittiValidationError("Invalid OXTS feature or reference")
+    windows = np.lib.stride_tricks.sliding_window_view(rows, window_size, axis=0)[::stride]
+    features = windows[:, :6, :].transpose(0, 2, 1)
+    delta = windows[:, 6, -1] - windows[:, 6, 0]
+    if np.any(np.abs(delta) > np.finfo(np.float32).max):
+        raise KittiValidationError("Unrepresentable velocity label")
+    return np.ascontiguousarray(features, dtype=np.float32), delta.astype(np.float32)[:, None]

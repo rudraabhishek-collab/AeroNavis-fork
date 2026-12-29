@@ -9,6 +9,13 @@ Reviewed the official [Saaras REST](https://docs.sarvam.ai/api-reference/speech-
 
 This document describes the FastAPI proxy endpoints implemented in [app.py](../../backend/sarvam_proxy/app.py) and consumed by the Android `:core:voice` module.
 
+## Local proxy checks
+
+Use Python 3.12 with `backend/sarvam_proxy/requirements.txt`. From the repository root run
+`python -m uvicorn backend.sarvam_proxy.app:app --http httptools --host 127.0.0.1 --port 8000 --env-file backend/sarvam_proxy/.env`.
+Check `/docs` and `/api/v1/voice/languages`. These GETs do not prove authenticated voice requests work.
+The proxy requests identity encoding, refuses compressed replies and stops reading responses over 3,000,000 bytes before JSON decoding. A single timeout covers connection, sending and reading. Test provider compatibility before deployment.
+
 ## Base Configuration
 
 - The proxy fixes the provider origin at `https://api.sarvam.ai`.
