@@ -115,4 +115,14 @@ class SaarasDestinationSearchTest {
         assertTrue(errorOutcome is VoiceSearchOutcome.Rejected)
         assertEquals(RejectionReason.HTTP_ERROR, (errorOutcome as VoiceSearchOutcome.Rejected).reason)
     }
+
+    @org.junit.Test fun validatesPcmAndTransport() {
+        val samples = byteArrayOf(1,2,3,4)
+        val wav = PcmClip.encode(samples)
+        org.junit.Assert.assertArrayEquals(samples,PcmClip.decode(wav))
+        wav[24] = 0
+        org.junit.Assert.assertNull(PcmClip.decode(wav))
+        org.junit.Assert.assertTrue(runCatching { SaarasTranscribeClient("http://example.org") }.isFailure)
+        org.junit.Assert.assertTrue(runCatching { BulbulClient("https://user@example.org") }.isFailure)
+    }
 }

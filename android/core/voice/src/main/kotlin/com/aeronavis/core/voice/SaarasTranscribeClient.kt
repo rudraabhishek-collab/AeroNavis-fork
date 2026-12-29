@@ -4,7 +4,7 @@ import com.google.gson.JsonParser
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.util.UUID
 
 enum class RejectionReason {
@@ -47,7 +47,8 @@ class HttpUrlConnectionMultipartTransport : MultipartHttpTransport {
         timeoutMs: Int
     ): MultipartHttpResponse {
         val boundary = "----AeroNavisBoundary${UUID.randomUUID()}"
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        val connection = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = "POST"
             doOutput = true
             connectTimeout = timeoutMs
@@ -92,6 +93,12 @@ class SaarasTranscribeClient(
     private val transport: MultipartHttpTransport = HttpUrlConnectionMultipartTransport(),
     private val timeoutMs: Int = 15_000
 ) {
+    init {
+        val uri = java.net.URI(baseUrl)
+        require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+            uri.query == null && uri.fragment == null && uri.path in listOf("", "/"))
+    }
+
     private val endpointUrl = "${baseUrl.trimEnd('/')}/api/v1/voice/transcribe"
 
     fun transcribe(
@@ -116,7 +123,7 @@ class SaarasTranscribeClient(
         } catch (ex: Exception) {
             return TranscribeResult.Rejected(
                 RejectionReason.OFFLINE_OR_UNREACHABLE,
-                ex.message ?: "Speech service is unreachable."
+                "Speech service is unreachable."
             )
         }
 
@@ -133,14 +140,16 @@ class SaarasTranscribeClient(
                 "Invalid transcription response."
             )
 
-        val rawTranscript = parsed.get("transcript")?.takeIf { !it.isJsonNull }?.asString
+        val rawTranscript = parsed.get("transcript")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
         val cleaned = normalizeAndValidateTranscript(rawTranscript)
             ?: return TranscribeResult.Rejected(
                 RejectionReason.EMPTY_OR_UNCLEAR_TRANSCRIPT,
                 "Transcript was empty or unclear. Please try speaking again or type your destination."
             )
 
-        val returnedLang = parsed.get("language_code")?.takeIf { !it.isJsonNull }?.asString ?: language.code
+        val returnedLang = parsed.get("language_code")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+        if (returnedLang != language.code) return TranscribeResult.Rejected(
+            RejectionReason.EMPTY_OR_UNCLEAR_TRANSCRIPT, "Unexpected transcription language.")
         return TranscribeResult.Success(transcript = cleaned, languageCode = returnedLang)
     }
 

@@ -21,7 +21,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    sourceSets.getByName("main") { kotlin.srcDir("../feature/driving/src/ui/kotlin") }
+    sourceSets.getByName("main") { kotlin.srcDir("../feature/driving/src/ui/kotlin")
+        kotlin.srcDir("../feature/summary/src/main/kotlin")
+        resources.srcDir("../feature/summary/src/main/resources")
+    }
     sourceSets.getByName("debug") {
         kotlin.srcDir("../feature/region-manager/src/ui/kotlin")
         kotlin.srcDir("../feature/preview/src/ui/kotlin")
@@ -41,6 +44,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:storage:history"))
+    implementation("androidx.sqlite:sqlite-bundled:2.5.2")
     implementation(project(":core:voice"))
     implementation(project(":core:sensors"))
     implementation(project(":core:fusion"))

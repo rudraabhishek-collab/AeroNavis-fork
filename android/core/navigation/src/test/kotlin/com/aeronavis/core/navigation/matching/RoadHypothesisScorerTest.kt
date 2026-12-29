@@ -33,4 +33,15 @@ class RoadHypothesisScorerTest {
         assertEquals(1, result.hypotheses.size)
         assertTrue(result.hypotheses.first().isUnmatched)
     }
+
+    @Test fun directedProjectionAndMissingCourse() {
+        fun edge(from: Double,to: Double,heading: Double?) =
+            requireNotNull(projectRoad("A","B",from,0.0,to,0.0,50.0,1.0,heading))
+        val east = edge(0.0,100.0,Math.PI/2)
+        assertEquals(0.5,east.fraction,1e-12)
+        assertEquals(1.0,east.distanceM,1e-12)
+        val scorer = RoadHypothesisScorer()
+        assertEquals(east,scorer.score(listOf(east,edge(100.0,0.0,Math.PI/2)),5.0).hypotheses.single().candidate)
+        assertTrue(scorer.score(listOf(edge(0.0,100.0,null),edge(100.0,0.0,null)),5.0).isAmbiguous)
+    }
 }

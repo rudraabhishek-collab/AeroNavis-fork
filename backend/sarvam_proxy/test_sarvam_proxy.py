@@ -7,6 +7,13 @@ from backend.sarvam_proxy.languages import SUPPORTED_LANGUAGES
 
 
 class SarvamProxyUnitTests(unittest.TestCase):
+    def test_missing_provider_key(self):
+        from unittest.mock import patch
+        from backend.sarvam_proxy import app
+        with patch.dict(os.environ, {"SARVAM_API_KEY": ""}), self.assertRaises(app.HTTPException) as error:
+            app._get_api_key()
+        self.assertEqual(error.exception.status_code,503)
+
     def test_supported_languages_include_11_verified_languages(self) -> None:
         self.assertEqual(len(SUPPORTED_LANGUAGES), 11)
         self.assertIn("hi-IN", SUPPORTED_LANGUAGES)

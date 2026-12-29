@@ -13,10 +13,10 @@ class GuidancePolicyEngine(
     fun evaluate(input: GuidancePolicyInput): GuidanceDecision {
         val suppressReroute = !permitsReroute(input.fixReliable, input.offRouteReliableFixCount)
 
-        if (!input.sensorTimingValid) {
+        if (!input.satelliteOnly && !input.sensorTimingValid) {
             return GuidanceDecision(GuidanceMode.PAUSED, GuidanceReasonCode.SENSOR_TIMING_INVALID, true, null)
         }
-        if (!input.mountValid) {
+        if (!input.satelliteOnly && !input.mountValid) {
             return GuidanceDecision(GuidanceMode.PAUSED, GuidanceReasonCode.MOUNT_INVALIDATED, true, null)
         }
 
@@ -30,7 +30,7 @@ class GuidancePolicyEngine(
             return GuidanceDecision(GuidanceMode.ACTIVE, GuidanceReasonCode.HEALTHY, suppressReroute, commonInstruction)
         }
 
-        if (input.remainingApprovedHorizonS > 0.0 && commonInstruction != null) {
+        if (!input.satelliteOnly && input.remainingApprovedHorizonS > 0.0 && commonInstruction != null) {
             return GuidanceDecision(GuidanceMode.ESTIMATED, GuidanceReasonCode.COMMON_ESTIMATED_MANEUVER, true, commonInstruction)
         }
 

@@ -73,4 +73,11 @@ class MotionWindowAdapterTest {
         assertTrue(res is AdapterOutputResult.Dropped)
         assertEquals("STALE_OUTPUT", (res as AdapterOutputResult.Dropped).reason)
     }
+
+    @Test fun rejectsSlowGridAndFuturePrediction() {
+        val adapter = MotionWindowAdapter()
+        repeat(200) { adapter.ingestSample(sampleAt(it*20_000_000L),true,true) }
+        assertTrue(adapter.buildWindow() is WindowBuildResult.Invalid)
+        assertTrue(adapter.decodeAndRouteFloatOutput("1.0.0","1.0.0",2,1,0.0,1.0) is AdapterOutputResult.Dropped)
+    }
 }

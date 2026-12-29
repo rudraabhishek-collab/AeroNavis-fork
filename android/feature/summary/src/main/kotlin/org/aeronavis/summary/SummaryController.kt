@@ -40,7 +40,7 @@ data class HistorySettingsUiState(
  * Connects trip completion, privacy/history settings, and offline notice reading
  * to [TripHistoryRepository] without network calls or silent write retries.
  */
-class SummaryController(
+class SummaryController private constructor(
     private val repository: TripHistoryRepository,
     private val noticeProvider: NoticeProvider = BundledNoticeProvider(),
     private val clockUtcMs: () -> Long = { System.currentTimeMillis() }
@@ -48,10 +48,19 @@ class SummaryController(
     var completionState: TripCompletionUiState = TripCompletionUiState()
         private set
 
-    var settingsState: HistorySettingsUiState = loadInitialSettings()
+    companion object {
+        suspend fun open(repository: TripHistoryRepository, noticeProvider: NoticeProvider = BundledNoticeProvider(),
+                         clockUtcMs: () -> Long = { System.currentTimeMillis() }): SummaryController {
+            val controller = SummaryController(repository, noticeProvider, clockUtcMs)
+            controller.settingsState = controller.loadInitialSettings()
+            return controller
+        }
+    }
+
+    var settingsState: HistorySettingsUiState = HistorySettingsUiState()
         private set
 
-    private fun loadInitialSettings(): HistorySettingsUiState {
+    private suspend fun loadInitialSettings(): HistorySettingsUiState {
         val prefs = repository.getPreferences()
         val now = clockUtcMs()
         val summaries = repository.listSummaries(now)
@@ -69,7 +78,7 @@ class SummaryController(
      * Stops the active trip and attempts a single summary write when opted in.
      * Trip stop always succeeds even if storage fails (no silent retry).
      */
-    fun completeTrip(capture: ActiveTripCapture, metrics: TripStopMetrics): TripCompletionUiState {
+    suspend fun completeTrip(capture: ActiveTripCapture, metrics: TripStopMetrics): TripCompletionUiState {
         val saveResult = repository.stopAndPersist(capture, metrics)
         val saveStatus = when (saveResult) {
             is SaveResult.Saved -> SaveStatusUi.Saved(saveResult.sessionId)
@@ -98,7 +107,7 @@ class SummaryController(
         return completionState
     }
 
-    fun setHistoryEnabled(enabled: Boolean): HistorySettingsUiState {
+    suspend fun setHistoryEnabled(enabled: Boolean): HistorySettingsUiState {
         val updated = repository.setHistoryEnabled(enabled)
         val feedback = if (enabled) {
             "Trip summary history enabled (30-day retention, no coordinates stored)."
@@ -114,7 +123,7 @@ class SummaryController(
         return settingsState
     }
 
-    fun deleteSummary(sessionId: String): HistorySettingsUiState {
+    suspend fun deleteSummary(sessionId: String): HistorySettingsUiState {
         val removed = repository.deleteSummary(sessionId)
         settingsState = settingsState.copy(
             summaries = repository.listSummaries(clockUtcMs()),
@@ -127,7 +136,7 @@ class SummaryController(
         return settingsState
     }
 
-    fun deleteAllHistory(): HistorySettingsUiState {
+    suspend fun deleteAllHistory(): HistorySettingsUiState {
         val updated = repository.deleteAllHistory()
         settingsState = settingsState.copy(
             historyEnabled = updated.historyEnabled,
@@ -138,7 +147,7 @@ class SummaryController(
         return settingsState
     }
 
-    fun refreshHistory(): HistorySettingsUiState {
+    suspend fun refreshHistory(): HistorySettingsUiState {
         val prefs = repository.getPreferences()
         settingsState = settingsState.copy(
             historyEnabled = prefs.historyEnabled,

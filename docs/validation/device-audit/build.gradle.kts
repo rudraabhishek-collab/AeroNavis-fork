@@ -20,13 +20,16 @@ kotlin {
         }
         kotlin.srcDir(android.resolve("app/src/main/kotlin/org/aeronavis/app/trip"))
         kotlin.srcDir(android.resolve("core/sensors/src/main/kotlin/com/aeronavis/core/sensors/health"))
-        kotlin.exclude("AndroidThermalAdapter.kt", "SensorHealthMonitor.kt")
+        kotlin.srcDir(android.resolve("core/sensors/src/main/kotlin/com/aeronavis/core/sensors/timeline"))
+        kotlin.srcDir(android.resolve("core/sensors/src/main/kotlin/com/aeronavis/core/sensors/capture"))
+        kotlin.exclude("SensorCaptureAdapter.kt", "AndroidThermalAdapter.kt")
         resources.srcDir(android.resolve("feature/summary/src/main/resources"))
     }
 }
 java { targetCompatibility = JavaVersion.VERSION_17 }
 
 dependencies {
+    testImplementation("androidx.sqlite:sqlite-bundled:2.5.2")
     for (feature in listOf("driving", "diagnostics", "preview", "region-manager")) {
         testImplementation(project(":feature:$feature"))
     }
@@ -42,6 +45,7 @@ dependencies {
 tasks.register<Exec>("audit") {
     dependsOn(tasks.testClasses)
     val runtime = sourceSets.test.get().runtimeClasspath
+    inputs.files(runtime)
     doFirst {
         commandLine("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
             "${System.getProperty("java.home")}/bin/java", "-Djava.awt.headless=true",

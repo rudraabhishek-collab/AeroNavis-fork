@@ -47,4 +47,16 @@ class GnssQualityStateMachineTest {
         assertEquals(FixQualityState.OUTAGE, lost.state)
         assertEquals(QualityReasonCode.RENEWED_LOSS, lost.reasonCode)
     }
+
+    @Test fun recoveryNeedsDistinctObservations() {
+        val m = GnssQualityStateMachine()
+        m.onObservation(0,0,true,3.0)
+        val t = 4_000_000_000L
+        repeat(3) { m.onObservation(t,t,true,3.0) }
+        assertEquals(FixQualityState.RECOVERY,m.currentStatus().state)
+        m.onObservation(t+1,t-1,true,3.0)
+        assertEquals(1,m.currentStatus().consecutiveRecoveryFixes)
+        m.onObservation(t+2,t+2,true,3.0)
+        assertEquals(FixQualityState.GOOD,m.onObservation(t+3,t+3,true,3.0).state)
+    }
 }

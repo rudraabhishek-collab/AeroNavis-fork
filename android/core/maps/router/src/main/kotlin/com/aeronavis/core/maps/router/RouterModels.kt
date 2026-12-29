@@ -10,7 +10,8 @@ enum class RouteStatus {
 data class GraphEdge(
     val from: String,
     val to: String,
-    val distanceM: Double
+    val distanceM: Double,
+    val carAllowed: Boolean = true
 )
 
 data class RouteRequest(

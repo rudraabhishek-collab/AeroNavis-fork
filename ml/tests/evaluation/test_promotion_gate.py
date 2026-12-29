@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
+from dataclasses import replace
 
 from ml.src.evaluation.promotion.promotion_gate import (
     PromotionDecision,
@@ -51,8 +53,20 @@ class PromotionGateTests(unittest.TestCase):
         self.assertEqual(res_lat.decision, PromotionDecision.OMIT_BASELINE_ONLY)
         self.assertTrue(any("LATENCY_BUDGET_FAILED" in r for r in res_lat.reasons))
 
-    def test_all_gates_passing_promotes_candidate(self) -> None:
-        res = evaluate_promotion_gate("tcn_int8", "mid", "tunnel", _good_trips(), p95_cpu_latency_ms=6.5, holdout_certifiable=True)
+    def test_invalid_evidence_cannot_promote(self):
+        good = _good_trips()
+        ids = {t.trip_id for t in good}
+        for rows, reason in [([good[0]] * 5, "DUPLICATE_TRIP"), (good[:-1], "HOLDOUT_ROSTER_MISMATCH"),
+                             (good, "INVALID_OR_MISSING_ARTIFACT")]:
+            self.assertIn(reason, evaluate_promotion_gate("m","d","c",rows,5,True,expected_trip_ids=ids).reasons)
+        for bad in (None, float("inf"), float("nan"), -1):
+            rows = [replace(good[0], candidate_p95_m=bad), *good[1:]]
+            self.assertIn("INVALID_METRICS", evaluate_promotion_gate("m","d","c",rows,5,True).reasons)
+
+    @patch("ml.src.evaluation.promotion.promotion_gate._artifact_ok", return_value=True)
+    def test_all_gates_passing_promotes_candidate(self, checked) -> None:
+        res = evaluate_promotion_gate("tcn_int8", "mid", "tunnel", _good_trips(), p95_cpu_latency_ms=6.5, holdout_certifiable=True, expected_trip_ids={t.trip_id for t in _good_trips()})
+        checked.assert_called_once()
         self.assertEqual(res.decision, PromotionDecision.PROMOTE)
         self.assertEqual(res.reasons, [])
         self.assertGreater(res.ci95_improvement_low_m, 0.0)

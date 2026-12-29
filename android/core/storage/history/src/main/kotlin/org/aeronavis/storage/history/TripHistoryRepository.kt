@@ -19,7 +19,9 @@ data class TripStopMetrics(
     val unknownMs: Long,
     val outageMs: Long,
     val maxBoundM: Double?,
-    val endReason: String
+    val endReason: String,
+    val plannedDistanceM: Double? = null,
+    val modelVersion: String? = null
 )
 
 sealed class SaveResult {
@@ -40,22 +42,14 @@ class TripHistoryRepository(
         const val THIRTY_DAYS_MS: Long = 30L * 24L * 60L * 60L * 1000L
     }
 
-    fun getPreferences(): PrivacyPreferencesEntity =
+    suspend fun getPreferences(): PrivacyPreferencesEntity =
         dao.getPreferences() ?: PrivacyPreferencesEntity(id = 1, historyEnabled = false, policyVersion = 1, consentGeneration = 0)
 
-    fun setHistoryEnabled(enabled: Boolean): PrivacyPreferencesEntity {
-        val current = getPreferences()
-        val next = if (!enabled) {
-            dao.deleteAllSessions()
-            current.copy(historyEnabled = false, consentGeneration = current.consentGeneration + 1)
-        } else {
-            current.copy(historyEnabled = true, consentGeneration = current.consentGeneration + 1)
-        }
-        dao.upsertPreferences(next)
-        return next
+    suspend fun setHistoryEnabled(enabled: Boolean): PrivacyPreferencesEntity {
+        return dao.changeConsent(enabled)
     }
 
-    fun beginTrip(mode: String, startUtcMs: Long, startElapsedNs: Long): ActiveTripCapture {
+    suspend fun beginTrip(mode: String, startUtcMs: Long, startElapsedNs: Long): ActiveTripCapture {
         val prefs = getPreferences()
         return ActiveTripCapture(
             mode = mode,
@@ -66,18 +60,10 @@ class TripHistoryRepository(
         )
     }
 
-    fun stopAndPersist(capture: ActiveTripCapture, metrics: TripStopMetrics): SaveResult {
+    suspend fun stopAndPersist(capture: ActiveTripCapture, metrics: TripStopMetrics): SaveResult {
         if (!capture.historyEnabledAtStart) {
             return SaveResult.Skipped("History disabled at trip start (default-off)")
         }
-        val currentPrefs = getPreferences()
-        if (!currentPrefs.historyEnabled) {
-            return SaveResult.RejectedStaleGeneration("History disabled before trip stop")
-        }
-        if (currentPrefs.consentGeneration != capture.capturedConsentGeneration) {
-            return SaveResult.RejectedStaleGeneration("Consent generation changed (history cleared or reset)")
-        }
-
         val elapsedMs = ((metrics.stopElapsedNs - capture.startElapsedNs) / 1_000_000L).coerceAtLeast(0L)
         val clampedEstimated = metrics.estimatedM.coerceIn(0.0, metrics.trackedM.coerceAtLeast(0.0))
         val entity = NavigationSessionEntity(
@@ -92,29 +78,28 @@ class TripHistoryRepository(
             maxBoundM = metrics.maxBoundM,
             endReason = metrics.endReason,
             expiresAtUtcMs = metrics.stopUtcMs + THIRTY_DAYS_MS,
+            endUtcMs = metrics.stopUtcMs,
+            plannedDistanceM = metrics.plannedDistanceM,
+            modelVersion = metrics.modelVersion,
             consentGeneration = capture.capturedConsentGeneration
         )
 
         return try {
-            dao.insertSession(entity)
-            SaveResult.Saved(entity.sessionId)
+            if (dao.saveIfCurrent(entity)) SaveResult.Saved(entity.sessionId)
+            else SaveResult.RejectedStaleGeneration("History disabled or consent changed")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (ex: Exception) {
             SaveResult.StorageFailed(ex.message ?: "Storage write failed (e.g. disk full)")
         }
     }
 
-    fun listSummaries(nowUtcMs: Long): List<NavigationSessionEntity> {
+    suspend fun listSummaries(nowUtcMs: Long): List<NavigationSessionEntity> {
         dao.purgeExpired(nowUtcMs)
         return dao.listActiveSessions(nowUtcMs)
     }
 
-    fun deleteSummary(sessionId: String): Boolean = dao.deleteSession(sessionId) > 0
+    suspend fun deleteSummary(sessionId: String): Boolean = dao.deleteSession(sessionId) > 0
 
-    fun deleteAllHistory(): PrivacyPreferencesEntity {
-        val current = getPreferences()
-        dao.deleteAllSessions()
-        val next = current.copy(consentGeneration = current.consentGeneration + 1)
-        dao.upsertPreferences(next)
-        return next
-    }
+    suspend fun deleteAllHistory(): PrivacyPreferencesEntity = dao.changeConsent(null)
 }

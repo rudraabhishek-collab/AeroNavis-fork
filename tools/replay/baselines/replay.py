@@ -68,15 +68,20 @@ def run_constant_velocity(
     query_times_ns: list[int],
 ) -> list[dict[str, Any]]:
     visible, _ = apply_outage_masks(events, masks)
-    gnss_events = [e for e in visible if e.get("source") == "GNSS"]
+    def available(event):
+        return max(event["measurement_time_ns"], event["arrival_time_ns"])
+
+    gnss_events = sorted((e for e in visible if e.get("source") == "GNSS"), key=available)
 
     last_trusted: dict[str, Any] | None = None
     gnss_idx = 0
     results: list[dict[str, Any]] = []
 
     for t_ns in sorted(query_times_ns):
-        while gnss_idx < len(gnss_events) and gnss_events[gnss_idx]["measurement_time_ns"] <= t_ns:
-            last_trusted = gnss_events[gnss_idx]
+        while gnss_idx < len(gnss_events) and available(gnss_events[gnss_idx]) <= t_ns:
+            event = gnss_events[gnss_idx]
+            if last_trusted is None or event["measurement_time_ns"] > last_trusted["measurement_time_ns"]:
+                last_trusted = event
             gnss_idx += 1
 
         if last_trusted is None:

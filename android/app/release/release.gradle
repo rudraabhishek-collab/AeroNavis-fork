@@ -6,6 +6,7 @@ gradle.beforeProject { p ->
         p.kotlin.sourceSets.test.kotlin.include('com/aeronavis/app/trip/assistance/**')
         p.tasks.register('releaseJourney', Exec) {
             dependsOn p.tasks.testClasses
+            inputs.files(p.sourceSets.test.runtimeClasspath)
             doFirst {
                 commandLine '/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)(deny network*)',
                     System.getProperty('java.home') + '/bin/java', '-Deligibility=' + p.rootProject.file('../docs/validation/qualification/eligibility_table.json'),

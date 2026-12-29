@@ -67,9 +67,20 @@ class PreviewActivity : ComponentActivity() {
                 val journey = trip.journey
                 var translate by remember(state.route?.requestId, trip.id) { mutableStateOf(false) }
                 val language = deviceTranslationLanguage()
+                var speak by remember { mutableStateOf(false) }
+                val proxy = BuildConfig.VOICE_PROXY_ORIGIN
                 if (journey != null) {
+                    if (speak) SpokenGuidance(journey, proxy)
                     ActiveDrive(journey)
-                } else PreviewScreen(state, beforeStart = {
+                } else if (!historyPanel()) PreviewScreen(state, beforeStart = {
+                    if (state.routePhase == PreviewPhase.READY) {
+                        androidx.compose.material3.TextButton(onClick = { speak = !speak }) {
+                            androidx.compose.material3.Text(if (speak) "Mute directions" else if (proxy.isEmpty())
+                                "Speak directions locally" else "Speak directions via Sarvam when online or locally offline")
+                        }
+                    } else if (proxy.isNotEmpty()) VoiceQuery(proxy, language) {
+                        model.confirmVoiceQuery(it)
+                    }
                     if (language != null && state.routePhase == PreviewPhase.READY) {
                         TranslationOption(language, translate) { translate = it }
                     }
@@ -206,6 +217,8 @@ class PreviewModel(private val app: Application) : AndroidViewModel(app) {
         }
         return map
     }
+
+    fun confirmVoiceQuery(text: String) = checkNotNull(controller).submitQuery(text)
 
     fun handle(action: PreviewAction) {
         val ctrl = controller ?: return

@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 import os
+import secrets
+import time
+import io
+import base64
+import wave
+from collections import deque
+from threading import Lock
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 from .languages import BULBUL_MODEL, MAYURA_MODEL, SAARAS_MODEL, SUPPORTED_LANGUAGES, WAV_RATE_HZ
 
-SARVAM_BASE_URL = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai").rstrip("/")
+SARVAM_BASE_URL = "https://api.sarvam.ai"
 SARVAM_TIMEOUT_SEC = float(os.getenv("SARVAM_TIMEOUT_SEC", "15"))
 MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(5 * 1024 * 1024)))
 ALLOWED_AUDIO_TYPES = {"audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "audio/ogg", "audio/webm"}
@@ -19,8 +28,67 @@ ALLOWED_AUDIO_TYPES = {"audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "a
 app = FastAPI(title="AeroNavis Sarvam Voice Proxy", version="1.0.0")
 
 
+_calls: deque[float] = deque()
+_lock = Lock()
+CALLS_PER_MINUTE = 60
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, exc):
+    return JSONResponse({"detail": "Invalid voice request"}, status_code=422)
+
+
+@app.middleware("http")
+async def admission(request, call_next):
+    if request.method == "POST":
+        token = os.getenv("VOICE_GATEWAY_TOKEN", "").strip()
+        if len(token) < 32:
+            return JSONResponse({"detail": "Gateway unavailable"}, status_code=503)
+        supplied = request.headers.get("authorization", "").encode()
+        if not secrets.compare_digest(supplied, ("Bearer " + token).encode()):
+            return JSONResponse({"detail": "Gateway authentication required"}, status_code=401)
+        size = request.headers.get("content-length", "")
+        if not size.isascii() or not size.isdigit() or len(size) > 10 or "transfer-encoding" in request.headers:
+            return JSONResponse({"detail": "Length required"}, status_code=411)
+        limit = MAX_AUDIO_BYTES + 16384 if request.url.path.endswith("/transcribe") else 16384
+        if int(size) > limit:
+            return JSONResponse({"detail": "Request too large"}, status_code=413)
+        with _lock:
+            now = time.monotonic()
+            while _calls and _calls[0] <= now - 60:
+                _calls.popleft()
+            if len(_calls) >= CALLS_PER_MINUTE:
+                return JSONResponse({"detail": "Voice limit reached"}, status_code=429)
+            _calls.append(now)
+    return await call_next(request)
+
+
+def _response(resp: httpx.Response, field: str):
+    try:
+        if resp.status_code != 200 or len(resp.content) > 3_000_000:
+            raise ValueError
+        data = resp.json()
+        value = data[field]
+        if field == "audios":
+            if not isinstance(value, list) or len(value) != 1 or not isinstance(value[0], str):
+                raise ValueError
+            raw = base64.b64decode(value[0], validate=True)
+            with wave.open(io.BytesIO(raw)) as clip:
+                count = clip.getnframes()
+                if (clip.getframerate(), clip.getsampwidth(), clip.getnchannels()) != (WAV_RATE_HZ,2,1):
+                    raise ValueError
+                frames = clip.readframes(count)
+                if not 0 < count <= 30 * WAV_RATE_HZ or len(frames) != 2*count or not any(frames):
+                    raise ValueError
+        elif not isinstance(value, str) or not value.strip() or len(value) > 4096:
+            raise ValueError
+        return data
+    except (ValueError, KeyError, TypeError, EOFError, wave.Error, OverflowError):
+        raise HTTPException(status_code=502, detail="Invalid voice response") from None
+
+
 def _upstream_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=SARVAM_TIMEOUT_SEC)
+    return httpx.AsyncClient(timeout=SARVAM_TIMEOUT_SEC, trust_env=False, follow_redirects=False)
 
 
 def _get_api_key() -> str:
@@ -31,15 +99,17 @@ def _get_api_key() -> str:
 
 
 class TranslateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     text: str = Field(..., min_length=1, max_length=1000)
     source_language_code: str = "en-IN"
     target_language_code: str
 
 
 class SynthesizeRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     text: str = Field(..., min_length=1, max_length=500)
     target_language_code: str
-    speaker: str | None = None
+    speaker: str | None = Field(None, max_length=64, pattern=r"^[a-zA-Z0-9_-]*$")
 
 
 @app.get("/api/v1/voice/languages")
@@ -60,15 +130,20 @@ async def transcribe_audio(
     api_key = _get_api_key()
     if language_code not in SUPPORTED_LANGUAGES:
         raise HTTPException(status_code=400, detail="Unsupported language_code")
-    if file.content_type and file.content_type not in ALLOWED_AUDIO_TYPES:
+    if file.content_type not in ALLOWED_AUDIO_TYPES:
         raise HTTPException(status_code=415, detail="Unsupported audio format")
 
-    audio_bytes = await file.read()
+    audio_bytes = await file.read(MAX_AUDIO_BYTES + 1)
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio payload")
     if len(audio_bytes) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="Audio payload exceeds size limit")
 
+    prefixes = {"audio/wav": (b"RIFF",), "audio/x-wav": (b"RIFF",), "audio/ogg": (b"OggS",),
+                "audio/webm": (b"\x1aE\xdf\xa3",), "audio/mpeg": (b"ID3", b"\xff"),
+                "audio/mp3": (b"ID3", b"\xff")}
+    if not audio_bytes.startswith(prefixes[file.content_type]):
+        raise HTTPException(status_code=415, detail="Mismatched audio format")
     lang = SUPPORTED_LANGUAGES[language_code]
     try:
         async with _upstream_client() as client:
@@ -76,7 +151,7 @@ async def transcribe_audio(
                 f"{SARVAM_BASE_URL}/speech-to-text",
                 headers={"api-subscription-key": api_key},
                 data={"model": SAARAS_MODEL, "language_code": lang.saaras_code},
-                files={"file": (file.filename or "audio.wav", audio_bytes, file.content_type or "audio/wav")},
+                files={"file": ("query." + file.content_type.split("/")[-1].removeprefix("x-"), audio_bytes, file.content_type or "audio/wav")},
             )
     except httpx.TimeoutException:
         raise HTTPException(status_code=504, detail="Upstream speech service timed out")
@@ -86,10 +161,12 @@ async def transcribe_audio(
     if resp.status_code >= 400:
         raise HTTPException(status_code=502, detail="Upstream speech recognition failed")
 
-    data = resp.json()
+    data = _response(resp, "transcript")
+    if data.get("language_code") != lang.saaras_code:
+        raise HTTPException(status_code=502, detail="Unexpected recognition language")
     return {
-        "transcript": data.get("transcript", ""),
-        "language_code": data.get("language_code", language_code),
+        "transcript": data["transcript"],
+        "language_code": language_code,
     }
 
 
@@ -126,9 +203,9 @@ async def translate_text(req: TranslateRequest) -> dict[str, Any]:
     if resp.status_code >= 400:
         raise HTTPException(status_code=502, detail="Upstream translation failed")
 
-    data = resp.json()
+    data = _response(resp, "translated_text")
     return {
-        "translated_text": data.get("translated_text", req.text),
+        "translated_text": data["translated_text"],
         "original_text": req.text,
     }
 
@@ -164,9 +241,9 @@ async def synthesize_speech(req: SynthesizeRequest) -> dict[str, Any]:
     if resp.status_code >= 400:
         raise HTTPException(status_code=502, detail="Upstream speech synthesis failed")
 
-    data = resp.json()
+    data = _response(resp, "audios")
     return {
-        "audios": data.get("audios", []),
+        "audios": data["audios"],
         "language_code": req.target_language_code,
         "speaker": speaker,
     }

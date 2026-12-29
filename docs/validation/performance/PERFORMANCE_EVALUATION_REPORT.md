@@ -1,5 +1,12 @@
 # Performance Evaluation Report & Per-Tier Verdicts (`#58`)
 
+## Emulator smoke observations · 29 December 2026
+
+Android SDK built for arm64, API 30, headless CoreTest, two virtual cores, 2 GiB guest RAM, SwiftShader, 1080 × 1920, 420 dpi, debug build, no default network. Four unstandardized cold MainActivity launches before the final preview-only edit returned TotalTime 545, 557, 299 and 438 ms with `adb shell am start -W -S -n org.aeronavis.app/.MainActivity`. One post-launch `adb shell dumpsys meminfo org.aeronavis.app` reported 63,251 KB total PSS and 169,216 KB total RSS. ActiveDrive displayed 50 paired samples/s, zero reported gaps and zero reported drops at one observation. This is a paired rate on an emulator. It does not establish hardware cadence. Guest graphics reported Vulkan support and color-buffer warnings. No rendering benchmark is inferred.
+
+No release percentiles, time to usable controls, route throughput, sensor-to-screen latency, power, thermal endurance, storage growth or physical-device inference measurements were obtained. Apply the existing evaluator and its sample minima to redacted measurements from supported phones. Keep HOLD.
+
+
 **Issue:** `#58` (`[P0 · 28/47] Measure startup, route latency and sustained device load`)  
 **Owner:** `@rudraabhishek-collab` · **Reviewer:** `@sumittiwari1302`  
 **Overall Release Verdict:** **`HOLD`** *(physical release-build Android device trials pending)*

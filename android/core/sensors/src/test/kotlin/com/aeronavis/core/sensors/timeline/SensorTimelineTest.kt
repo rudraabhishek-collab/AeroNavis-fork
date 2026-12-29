@@ -47,4 +47,11 @@ class SensorTimelineTest {
         assertTrue(out.any { it is TimelineOutput.GapMarker && it.gapNs == 90_000_000L })
         assertEquals(1L, timeline.counters.gapCount)
     }
+
+    @Test fun fullQueueDrainsOnNewWatermark() {
+        val timeline = SensorTimeline(maxLatenessNs = 2, maxBufferSize = 2)
+        for (t in 0L..100L) timeline.ingest(TimelineOutput.Sample(TimelineSource.ACCEL,"boot",t))
+        timeline.flushAll()
+        assertEquals(101L, timeline.counters.emittedCount)
+    }
 }
