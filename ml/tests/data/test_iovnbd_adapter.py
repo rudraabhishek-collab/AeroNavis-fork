@@ -93,6 +93,10 @@ class IOVNBDAdapterTests(unittest.TestCase):
                 self.assertEqual(sum(report.split_drive_counts.values()), 4)
                 self.assertEqual(report.total_windows, 8)
                 self.assertGreater(report.mean_accel_norm_mps2, 9.0)
+                self.assertEqual(len(report.heldout_drive_metrics), report.split_drive_counts["test"])
+                for metrics in report.heldout_drive_metrics.values():
+                    self.assertGreaterEqual(metrics["mae_mps"], 0.0)
+                    self.assertGreaterEqual(metrics["rmse_mps"], metrics["mae_mps"])
         finally:
             if old_env is not None:
                 os.environ["AERONAVIS_DATA_ROOT"] = old_env
