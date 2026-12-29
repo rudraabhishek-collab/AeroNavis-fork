@@ -1,0 +1,19 @@
+{
+  "model_id": "tcn_speed_change_v1",
+  "quantization": "int8",
+  "input_shape": [
+    1,
+    200,
+    6
+  ],
+  "output_shape": [
+    1,
+    2
+  ],
+  "train_windows": 256,
+  "eval_windows": 48,
+  "held_out_mae_mps": 2.3264,
+  "zero_baseline_mae_mps": 1.7606,
+  "sha256": "f57322a3c69a4cbcaf69bc7c607d4aadf56ff033cd299427522993f451fc47c2",
+  "size_bytes": 8744
+}
