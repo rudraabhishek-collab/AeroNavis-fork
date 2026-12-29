@@ -22,8 +22,7 @@ object IndiaRegionRouterBridge {
                 GraphEdge(
                     from = edge.from,
                     to = edge.to,
-                    distanceM = edge.distanceM,
-                    isOneWay = edge.isOneWay
+                    distanceM = edge.distanceM
                 )
             }
         )
