@@ -4,10 +4,13 @@ AeroNavis Offline Privacy Notice
 AeroNavis processes sensor fusion, route planning, and trip summaries locally on your device without requiring an internet connection.
 
 2. Optional Trip Summaries (Default Off)
-Trip history persistence is disabled by default. When you opt in, AeroNavis stores only aggregate trip metrics (mode, elapsed duration, tracked distance, estimated distance subset, unknown time, outage time, and optional uncertainty bound) using a random session identifier. No raw coordinates, GNSS traces, or region-pack identifiers are saved in trip history.
+Trip history persistence is disabled by default. When you opt in, AeroNavis stores only aggregate trip metrics (mode, start and end times, elapsed duration, tracked and planned distances, estimated distance subset, unknown and outage times, stop reason, and optional uncertainty and model version) using a random session identifier. No raw coordinates, GNSS traces, or region-pack identifiers are saved in trip history.
 
 3. Retention & Deletion
-Saved trip summaries expire automatically after 30 days. You can delete individual summaries or clear all history at any time from Settings. Clearing history or disabling persistence immediately prevents in-flight trips from writing a summary.
+Saved trip summaries expire after 30 days. Expired entries are removed when history is loaded. You can delete individual summaries or clear all history at any time from Settings. Clearing history or disabling persistence immediately prevents in-flight trips from writing a summary.
 
 4. Backup Exclusion
 Trip history databases are excluded from cloud backups and device transfers.
+
+5. Optional voice in the debug pilot
+Voice requests send only the requested recording or instruction and language choices through the configured gateway to Sarvam. The app needs a network connection for those requests. You can type and read instructions offline. Verify provider retention and gateway access controls before sending personal data.

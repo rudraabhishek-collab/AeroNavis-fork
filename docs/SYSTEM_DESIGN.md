@@ -1,5 +1,16 @@
 # AeroNavis | System design
 
+## Integration boundary on 29 December 2026
+
+The working tree based on cc1857a remains on HOLD. The downstream descriptions include target architecture. For current evidence see the [remediation register](reports/AERONAVIS_BUG_AND_DEFECT_REGISTER.md) and [test record](reports/AERONAVIS_TEST_AND_ACCURACY_VALIDATION.md).
+
+The app entry offers opt-in history and local notices. Debug preview holds a pinned synthetic pack through search, preview, routing and stop. Release lacks an approved pack reader and provisioning flow. The renderer laboratory is separate. Do not expose the schematic pilot for driving.
+
+The foreground service owns GPS and a dedicated capture looper. The estimator serializes validated updates. Only satellite positions may drive the pilot. Ordered accelerometer and gyro pairs also feed device-frame propagation in isolation with a recent rotation vector and speed/course fix. Vehicle alignment, a live inertial posterior and nonzero outage authorization remain open. Model and voice failure cannot supply a position.
+
+The summary feature shares Kotlin source with Android, avoiding desktop UI dependencies. An application-scoped database uses the bundled SQLite driver and migration 1→2. Save and consent generation checks share a transaction. Only aggregates go into this database. Debug voice is optional and requires a separately configured gateway. See [service integration](../android/TRIP_SERVICE.md).
+
+
 ## Critical path
 
 ```mermaid

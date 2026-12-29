@@ -10,35 +10,35 @@ private class FakeHistoryDao(var failOnInsert: Boolean = false) : HistoryDao {
     private val sessions = linkedMapOf<String, NavigationSessionEntity>()
     private var prefs: PrivacyPreferencesEntity? = null
 
-    override fun insertSession(session: NavigationSessionEntity) {
+    override suspend fun insertSession(session: NavigationSessionEntity) {
         if (failOnInsert) throw IOException("ENOSPC: No space left on device")
         if (sessions.containsKey(session.sessionId)) throw IllegalStateException("Duplicate sessionId")
         sessions[session.sessionId] = session
     }
 
-    override fun listActiveSessions(nowUtcMs: Long): List<NavigationSessionEntity> =
+    override suspend fun listActiveSessions(nowUtcMs: Long): List<NavigationSessionEntity> =
         sessions.values
             .filter { it.expiresAtUtcMs > nowUtcMs && it.startUtcMs <= nowUtcMs }
             .sortedByDescending { it.startUtcMs }
 
-    override fun deleteSession(sessionId: String): Int =
+    override suspend fun deleteSession(sessionId: String): Int =
         if (sessions.remove(sessionId) != null) 1 else 0
 
-    override fun deleteAllSessions(): Int {
+    override suspend fun deleteAllSessions(): Int {
         val count = sessions.size
         sessions.clear()
         return count
     }
 
-    override fun purgeExpired(nowUtcMs: Long): Int {
+    override suspend fun purgeExpired(nowUtcMs: Long): Int {
         val toRemove = sessions.values.filter { it.expiresAtUtcMs <= nowUtcMs }.map { it.sessionId }
         toRemove.forEach { sessions.remove(it) }
         return toRemove.size
     }
 
-    override fun getPreferences(): PrivacyPreferencesEntity? = prefs
+    override suspend fun getPreferences(): PrivacyPreferencesEntity? = prefs
 
-    override fun upsertPreferences(prefs: PrivacyPreferencesEntity) {
+    override suspend fun upsertPreferences(prefs: PrivacyPreferencesEntity) {
         this.prefs = prefs
     }
 }
@@ -46,7 +46,7 @@ private class FakeHistoryDao(var failOnInsert: Boolean = false) : HistoryDao {
 class TripHistoryRepositoryTest {
 
     @Test
-    fun `default off writes no row`() {
+    fun `default off writes no row`() = kotlinx.coroutines.runBlocking {
         val dao = FakeHistoryDao()
         val repo = TripHistoryRepository(dao)
         val cap = repo.beginTrip("CAR", startUtcMs = 1_000L, startElapsedNs = 10_000_000L)
@@ -59,7 +59,7 @@ class TripHistoryRepositoryTest {
     }
 
     @Test
-    fun `10km tracked containing 2km estimated keeps 10km total, null bound, and overlapping outage`() {
+    fun `10km tracked containing 2km estimated keeps 10km total, null bound, and overlapping outage`() = kotlinx.coroutines.runBlocking {
         val dao = FakeHistoryDao()
         val repo = TripHistoryRepository(dao)
         repo.setHistoryEnabled(true)
@@ -89,7 +89,7 @@ class TripHistoryRepositoryTest {
     }
 
     @Test
-    fun `expiry at 30-day boundary purges row`() {
+    fun `expiry at 30-day boundary purges row`() = kotlinx.coroutines.runBlocking {
         val dao = FakeHistoryDao()
         val repo = TripHistoryRepository(dao)
         repo.setHistoryEnabled(true)
@@ -103,7 +103,7 @@ class TripHistoryRepositoryTest {
     }
 
     @Test
-    fun `delayed save after clearing history is rejected`() {
+    fun `delayed save after clearing history is rejected`() = kotlinx.coroutines.runBlocking {
         val dao = FakeHistoryDao()
         val repo = TripHistoryRepository(dao)
         repo.setHistoryEnabled(true)
@@ -117,7 +117,7 @@ class TripHistoryRepositoryTest {
     }
 
     @Test
-    fun `full disk returns StorageFailed without throwing`() {
+    fun `full disk returns StorageFailed without throwing`() = kotlinx.coroutines.runBlocking {
         val dao = FakeHistoryDao(failOnInsert = true)
         val repo = TripHistoryRepository(dao)
         repo.setHistoryEnabled(true)

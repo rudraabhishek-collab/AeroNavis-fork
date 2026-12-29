@@ -22,7 +22,9 @@ import android.os.SystemClock
  */
 class SensorCaptureAdapter(
     private val context: Context,
-    queueCapacity: Int = 2048
+    queueCapacity: Int = 2048,
+    private val onImu: ((CapturedImuSample) -> Unit)? = null,
+    private val onRotation: ((Long, DoubleArray) -> Unit)? = null
 ) : SensorEventListener, LocationListener {
 
     companion object {
@@ -33,22 +35,27 @@ class SensorCaptureAdapter(
     val gnssQueue = BoundedCaptureQueue<CapturedGnssFix>(256)
     val healthQueue = BoundedCaptureQueue<CapturedSatelliteHealth>(256)
 
-    private var isStarted = false
+    @Volatile private var isStarted = false
+    private var locationRegistered = false
     private var gnssStatusCallback: GnssStatus.Callback? = null
 
     @SuppressLint("MissingPermission")
-    fun start(looper: Looper = Looper.getMainLooper()) {
+    fun start(looper: Looper = Looper.getMainLooper(), imuOnly: Boolean = false) {
         if (isStarted) return
         isStarted = true
 
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
-            sensorManager.registerListener(this, it, REQUESTED_INTERVAL_US)
+            sensorManager.registerListener(this, it, REQUESTED_INTERVAL_US, android.os.Handler(looper))
         }
         sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let {
-            sensorManager.registerListener(this, it, REQUESTED_INTERVAL_US)
+            sensorManager.registerListener(this, it, REQUESTED_INTERVAL_US, android.os.Handler(looper))
         }
 
+        if (onRotation != null) sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, android.os.Handler(looper))
+        }
+        if (imuOnly) return
         val hasFineLocation = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
@@ -56,6 +63,7 @@ class SensorCaptureAdapter(
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         if (hasFineLocation && locationManager != null && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
             locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, looper)
+            locationRegistered = true
             val cb = object : GnssStatus.Callback() {
                 override fun onSatelliteStatusChanged(status: GnssStatus) {
                     val arrivalNs = SystemClock.elapsedRealtimeNanos()
@@ -97,27 +105,36 @@ class SensorCaptureAdapter(
         sensorManager?.unregisterListener(this)
 
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        locationManager?.removeUpdates(this)
+        if (locationRegistered) locationManager?.removeUpdates(this)
+        locationRegistered = false
         gnssStatusCallback?.let { locationManager?.unregisterGnssStatusCallback(it) }
         gnssStatusCallback = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         val arrivalNs = SystemClock.elapsedRealtimeNanos()
+        if (!isStarted) return
+        if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+            if (event.accuracy >= SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM && event.values.size >= 3) {
+                val q = FloatArray(4)
+                SensorManager.getQuaternionFromVector(q, event.values)
+                onRotation?.invoke(event.timestamp, DoubleArray(4) { q[it].toDouble() })
+            } else onRotation?.invoke(event.timestamp, doubleArrayOf())
+            return
+        }
         val source = when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> ImuSource.ACCEL
             Sensor.TYPE_GYROSCOPE -> ImuSource.GYRO
             else -> return
         }
-        imuQueue.offer(
-            CapturedImuSample(
+        val sample = CapturedImuSample(
                 source = source,
                 measurementTimeNs = event.timestamp,
                 arrivalTimeNs = arrivalNs,
                 values = event.values.copyOf(),
                 accuracy = event.accuracy
             )
-        )
+        if (onImu != null) onImu.invoke(sample) else imuQueue.offer(sample)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

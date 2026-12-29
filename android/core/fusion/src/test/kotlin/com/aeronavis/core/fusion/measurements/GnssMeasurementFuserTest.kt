@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.aeronavis.core.fusion.covariance.*
 
 class GnssMeasurementFuserTest {
 
@@ -59,5 +60,30 @@ class GnssMeasurementFuserTest {
         )
         assertFalse(decision.accepted)
         assertEquals("STALE_OUTSIDE_BUFFER", decision.rejectionReason)
+    }
+
+    @Test fun posteriorAndRejections() {
+        val p = CovarianceMatrix15.diagonal(DoubleArray(15) { 4.0 })
+        p[0,3] = 2.0
+        p[3,0] = 2.0
+        val f = GnssMeasurementFuser()
+        val c = GnssCandidate(5, doubleArrayOf(12.0,20.0),2.0)
+        val state = baseState(5)
+        val result = f.correct(state,5,p,c)
+        assertEquals(2.0,result.covariance[0,0],1e-10)
+        assertEquals(3.5,result.covariance[3,3],1e-10)
+        assertEquals(0.5,result.state.velocityEnu[0],1e-10)
+        assertFalse(f.correct(result.state,5,result.covariance,c).decision.accepted)
+        assertFalse(f.correct(state,4,p,c).decision.accepted)
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, -1.0, 0.0)) {
+            assertTrue(f.correct(state,5,p,c.copy(horizAccuracyM=bad)).state === state)
+            p[0,0] = bad
+            assertTrue(p.validate() is CovarianceValidationResult.Invalid)
+        }
+        p[0,0] = 1.0 // rank one block
+        assertTrue(p.validate() is CovarianceValidationResult.Valid)
+        p[0,3] = 0.0
+        assertTrue(p.validate() is CovarianceValidationResult.Invalid)
+        assertTrue(CovarianceMatrix15.diagonal(DoubleArray(15) { Double.MAX_VALUE }).validate() is CovarianceValidationResult.Valid)
     }
 }

@@ -1,10 +1,17 @@
 # Sarvam AI Proxy API Integration
 
+## Access and verification on 29 December 2026
+
+POST routes require a trusted gateway to inject a Bearer token matching the private VOICE_GATEWAY_TOKEN (at least 32 characters). Never ship this secret to a phone. Direct POSTs without admission fail. Deploy behind TLS and authenticated session admission, strip inbound credentials before injecting server credentials, cap body size and enforce a shared per-user quota. The proxy requires Content-Length and limits all callers to 60 operations per minute per process. It does not implement a distributed quota or authenticate end users. A missing key or token returns 503, invalid gateway credentials 401, missing length 411, over-limit input 413, excess traffic 429, malformed upstream success 502 and provider timeout 504. Do not log recordings, transcripts or headers.
+
+Reviewed the official [Saaras REST](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe), [Mayura](https://docs.sarvam.ai/api-reference/text/translate-text) and [Bulbul](https://docs.sarvam.ai/api-reference/text-to-speech/convert) contracts. The Android debug pilot offers an explicit four-second mono PCM query, cancellation and editable confirmation into the existing search revision. Speech is opt-in while preview is foregrounded. It uses focus, route and step identity, current freshness and a local non-network TTS voice when available. A stale or unsupported clip should leave the visual cue in place. Android accepts canonical PCM16 WAV at 16 kHz. WAV files with extra chunks may require fallback. Test interruption, offline transition, duplicated cues, recording cancellation and resource release on devices. No live calls were made in this run. The language matrix uses test doubles.
+
+
 This document describes the FastAPI proxy endpoints implemented in [app.py](../../backend/sarvam_proxy/app.py) and consumed by the Android `:core:voice` module.
 
 ## Base Configuration
 
-- **Upstream base URL:** `SARVAM_BASE_URL` (default `https://api.sarvam.ai`)
+- The proxy fixes the provider origin at `https://api.sarvam.ai`.
 - **Request timeout:** `SARVAM_TIMEOUT_SEC` (default `15` seconds)
 - **Max audio upload size:** `MAX_AUDIO_BYTES` (default `5242880` bytes / 5 MiB)
 

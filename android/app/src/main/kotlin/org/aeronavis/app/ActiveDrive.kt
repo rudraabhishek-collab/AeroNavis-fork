@@ -20,5 +20,13 @@ internal fun ActiveDrive(journey: StateFlow<Journey>) {
         }
     }
     val view = live.drivingView(maxOf(now, SystemClock.elapsedRealtimeNanos()))
-    DrivingScreen(view) { trips.stop(live.tripId) }
+    val motion = trips.motion(live.tripId)
+    val health = motion?.health
+    androidx.compose.foundation.layout.Column {
+        val rate = if (health != null && now - health.lastNs in 0..300_000_000L && health.pairHz > 0)
+            "IMU ${health.pairHz} Hz · gaps ${health.gaps} · dropped ${health.drops}" else "IMU unavailable"
+        val quality = trips.activeTrip(live.tripId)?.qualityState()
+        androidx.compose.material3.Text("Satellite only · ${quality ?: "Waiting"} · $rate")
+        DrivingScreen(view) { trips.stop(live.tripId) }
+    }
 }

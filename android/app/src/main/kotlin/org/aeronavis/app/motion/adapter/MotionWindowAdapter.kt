@@ -29,13 +29,14 @@ data class QuantizationSpec(
 data class MotionAdapterConfig(
     val schemaVersion: String = "1.0.0",
     val preprocessingVersion: String = "1.0.0",
-    val normMean: DoubleArray = DoubleArray(6) { 0.0 },
+    val normMean: DoubleArray = DoubleArray(6),
     val normStd: DoubleArray = DoubleArray(6) { 1.0 },
     val maxRawGapNs: Long = 25_000_000L,
     val maxResultAgeNs: Long = 150_000_000L
 ) {
     init {
         require(normMean.size == 6 && normStd.size == 6) { "Expected 6-channel normalization stats" }
+        require(normMean.all { it.isFinite() })
         require(normStd.all { it.isFinite() && it > 0.0 }) { "Normalization std must be > 0" }
     }
 }
@@ -130,6 +131,8 @@ class MotionWindowAdapter(
             return WindowBuildResult.Invalid("INCOMPLETE_WINDOW (${buffer.size}/200)")
         }
         val epoch = activeEpoch ?: return WindowBuildResult.Invalid("MISSING_BOOT_EPOCH")
+        if (buffer.zipWithNext().any { (a,b) -> b.measurementTimeNs - a.measurementTimeNs != 10_000_000L })
+            return WindowBuildResult.Invalid("EXPECTED_100HZ_GRID")
         val endTs = buffer.last().measurementTimeNs
 
         val normalized = DoubleArray(1200)
@@ -175,7 +178,7 @@ class MotionWindowAdapter(
         if (schemaVersion != config.schemaVersion || preprocessingVersion != config.preprocessingVersion) {
             return AdapterOutputResult.Dropped("INCOMPATIBLE_CONTRACT_VERSION")
         }
-        if (currentTimeNs - windowEndTimeNs > config.maxResultAgeNs) {
+        if (windowEndTimeNs < 0 || currentTimeNs < windowEndTimeNs || currentTimeNs - windowEndTimeNs > config.maxResultAgeNs) {
             return AdapterOutputResult.Dropped("STALE_OUTPUT")
         }
         if (!deltaVForwardMps.isFinite() || !sigmaMps.isFinite()) {

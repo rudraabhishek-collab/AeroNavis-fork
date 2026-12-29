@@ -19,7 +19,7 @@ private class InMemoryHistoryDao(
     var prefs: PrivacyPreferencesEntity? = null
     var insertAttempts = 0
 
-    override fun insertSession(session: NavigationSessionEntity) {
+    override suspend fun insertSession(session: NavigationSessionEntity) {
         insertAttempts += 1
         if (failNextInsert) {
             throw RuntimeException("SQLITE_FULL: disk full")
@@ -27,29 +27,29 @@ private class InMemoryHistoryDao(
         sessions[session.sessionId] = session
     }
 
-    override fun listActiveSessions(nowUtcMs: Long): List<NavigationSessionEntity> =
+    override suspend fun listActiveSessions(nowUtcMs: Long): List<NavigationSessionEntity> =
         sessions.values
             .filter { it.expiresAtUtcMs > nowUtcMs && it.startUtcMs <= nowUtcMs }
             .sortedByDescending { it.startUtcMs }
 
-    override fun deleteSession(sessionId: String): Int =
+    override suspend fun deleteSession(sessionId: String): Int =
         if (sessions.remove(sessionId) != null) 1 else 0
 
-    override fun deleteAllSessions(): Int {
+    override suspend fun deleteAllSessions(): Int {
         val count = sessions.size
         sessions.clear()
         return count
     }
 
-    override fun purgeExpired(nowUtcMs: Long): Int {
+    override suspend fun purgeExpired(nowUtcMs: Long): Int {
         val expiredIds = sessions.values.filter { it.expiresAtUtcMs <= nowUtcMs }.map { it.sessionId }
         expiredIds.forEach { sessions.remove(it) }
         return expiredIds.size
     }
 
-    override fun getPreferences(): PrivacyPreferencesEntity? = prefs
+    override suspend fun getPreferences(): PrivacyPreferencesEntity? = prefs
 
-    override fun upsertPreferences(prefs: PrivacyPreferencesEntity) {
+    override suspend fun upsertPreferences(prefs: PrivacyPreferencesEntity) {
         this.prefs = prefs
     }
 }
@@ -57,11 +57,11 @@ private class InMemoryHistoryDao(
 class SummaryControllerTest {
 
     @Test
-    fun partialTripWithHistoryOffStopsCleanlyWithoutSaving() {
+    fun partialTripWithHistoryOffStopsCleanlyWithoutSaving() = kotlinx.coroutines.runBlocking {
         val dao = InMemoryHistoryDao()
         var nowMs = 1_700_000_000_000L
         val repo = TripHistoryRepository(dao)
-        val controller = SummaryController(repo, clockUtcMs = { nowMs })
+        val controller = SummaryController.open(repo, clockUtcMs = { nowMs })
 
         assertFalse(controller.settingsState.historyEnabled)
 
@@ -88,11 +88,11 @@ class SummaryControllerTest {
     }
 
     @Test
-    fun partialTripWithPersistenceEnabledSavesAndFormatsDistinctMetrics() {
+    fun partialTripWithPersistenceEnabledSavesAndFormatsDistinctMetrics() = kotlinx.coroutines.runBlocking {
         val dao = InMemoryHistoryDao()
         var nowMs = 1_700_000_000_000L
         val repo = TripHistoryRepository(dao)
-        val controller = SummaryController(repo, clockUtcMs = { nowMs })
+        val controller = SummaryController.open(repo, clockUtcMs = { nowMs })
 
         controller.setHistoryEnabled(true)
         assertTrue(controller.settingsState.historyEnabled)
@@ -125,11 +125,11 @@ class SummaryControllerTest {
     }
 
     @Test
-    fun storageFailureStillStopsTripAndDoesNotRetrySilently() {
+    fun storageFailureStillStopsTripAndDoesNotRetrySilently() = kotlinx.coroutines.runBlocking {
         val dao = InMemoryHistoryDao(failNextInsert = true)
         var nowMs = 1_700_000_000_000L
         val repo = TripHistoryRepository(dao)
-        val controller = SummaryController(repo, clockUtcMs = { nowMs })
+        val controller = SummaryController.open(repo, clockUtcMs = { nowMs })
 
         controller.setHistoryEnabled(true)
         val capture = repo.beginTrip(mode = "CAR", startUtcMs = nowMs, startElapsedNs = 1_000_000_000L)
@@ -156,11 +156,11 @@ class SummaryControllerTest {
     }
 
     @Test
-    fun deleteHistoryClearsSummariesAndBlocksStaleInFlightWrite() {
+    fun deleteHistoryClearsSummariesAndBlocksStaleInFlightWrite() = kotlinx.coroutines.runBlocking {
         val dao = InMemoryHistoryDao()
         var nowMs = 1_700_000_000_000L
         val repo = TripHistoryRepository(dao)
-        val controller = SummaryController(repo, clockUtcMs = { nowMs })
+        val controller = SummaryController.open(repo, clockUtcMs = { nowMs })
 
         controller.setHistoryEnabled(true)
         val inFlightCapture = repo.beginTrip(mode = "CAR", startUtcMs = nowMs, startElapsedNs = 1_000_000_000L)
@@ -190,10 +190,10 @@ class SummaryControllerTest {
     }
 
     @Test
-    fun offlineNoticeReaderLoadsBundledAndReplaceableNoticesWithoutNetwork() {
+    fun offlineNoticeReaderLoadsBundledAndReplaceableNoticesWithoutNetwork() = kotlinx.coroutines.runBlocking {
         val dao = InMemoryHistoryDao()
         val repo = TripHistoryRepository(dao)
-        val controller = SummaryController(repo, noticeProvider = BundledNoticeProvider())
+        val controller = SummaryController.open(repo, noticeProvider = BundledNoticeProvider())
 
         val privacy = controller.openNotice(NoticeType.PRIVACY)
         val terms = controller.openNotice(NoticeType.TERMS)

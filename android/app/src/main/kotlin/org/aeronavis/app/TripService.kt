@@ -38,11 +38,23 @@ class TripService : Service() {
         if (!trips.checkAccess(id, locationAccess())) return
         val manager = getSystemService(LocationManager::class.java)
             ?: return trips.stop(id, failed = true)
+        val motion = trips.motion(id)
+        val worker = motion?.let { android.os.HandlerThread("TripMotion") }
+        val capture = motion?.let {
+            com.aeronavis.core.sensors.capture.SensorCaptureAdapter(this,
+                onImu = it::accept, onRotation = it::orientation)
+        }
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 trips.location(id, locationAccess(), location.elapsedRealtimeNanos,
                     location.latitude, location.longitude,
-                    if (location.hasAccuracy()) location.accuracy.toDouble() else Double.NaN)
+                    if (location.hasAccuracy()) location.accuracy.toDouble() else Double.NaN,
+                    if (location.hasSpeed() && location.hasBearing() && location.latitude in -90.0..90.0 &&
+                        location.longitude in -180.0..180.0) Math.toRadians(
+                        android.hardware.GeomagneticField(location.latitude.toFloat(), location.longitude.toFloat(),
+                            location.altitude.toFloat(), location.time).declination.toDouble()) else null,
+                    location.speed.takeIf { location.hasSpeed() }?.toDouble(),
+                    location.bearing.takeIf { location.hasBearing() }?.let { Math.toRadians(it.toDouble()) })
             }
 
             override fun onProviderDisabled(provider: String) {
@@ -54,17 +66,32 @@ class TripService : Service() {
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         }
         // Check even during a GPS outage, when no fix callbacks arrive.
+        val thermal = com.aeronavis.core.sensors.health.AndroidThermalAdapter(this)
+        var sensorHandler: Handler? = null
         val watch = object : Runnable {
             override fun run() {
                 if (trips.checkAccess(id, locationAccess())) {
+                    sensorHandler?.post {
+                        motion?.checkHealth(android.os.SystemClock.elapsedRealtimeNanos(),thermal.currentLevel())
+                    }
                     trips.tick(id)
-                    main.postDelayed(this, 1000L)
+                    val fix = trips.state.value.journey?.value?.lastReliableNs
+                    val deadline = fix?.plus(com.aeronavis.core.navigation.quality.QualityConfig().outageTimeoutNs)
+                    val remaining = deadline?.minus(android.os.SystemClock.elapsedRealtimeNanos()) ?: 0L
+                    main.postDelayed(this, if (remaining > 0) minOf(1000L,(remaining+999999)/1000000) else 1000L)
                 }
             }
         }
+        val live = trips.activeTrip(id)
+        val history = live?.let { LocalHistory.begin(applicationContext, id) }
         val cleanup = {
+            if (live != null && history != null) {
+                val time = android.os.SystemClock.elapsedRealtimeNanos()
+                LocalHistory.finish(history, time, live.totals(time))
+            }
             owner = null
             main.removeCallbacks(watch)
+            try { capture?.stop() } finally { worker?.quitSafely() }
             try {
                 manager.removeUpdates(listener)
             } catch (_: SecurityException) {
@@ -78,8 +105,13 @@ class TripService : Service() {
         owner = id
         try {
             startForeground(NOTICE, notification(id), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            worker?.start()
+            if (worker != null) {
+                sensorHandler = Handler(worker.looper)
+                capture?.start(worker.looper, imuOnly = true)
+            }
             manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, main.looper)
-            main.post(watch)
+            main.postDelayed(watch, 1000L)
         } catch (_: SecurityException) {
             trips.stop(id, failed = true)
         } catch (_: IllegalStateException) {

@@ -15,7 +15,7 @@ import kotlin.io.path.readText
 import kotlin.math.hypot
 
 /** Fixture adapter only. The pilot has labelled junctions, no surveyed road geometry. */
-internal class PilotGraph(private val snapshot: Snapshot) {
+internal class PilotGraph(private val snapshot: Snapshot, junctions: Map<String, Point>? = null) {
     private val directory = snapshot.directory
     private val graph = directory.resolve("routing/car_graph.json")
     private val pack = PackId(snapshot.region, snapshot.version, snapshot.manifestDigest)
@@ -35,7 +35,7 @@ internal class PilotGraph(private val snapshot: Snapshot) {
         val labels = mapOf("Pragati Maidan" to "A", "Station" to "B", "Market" to "C", "North Garden" to "D")
         val tiles = JsonParser.parseString(directory.resolve("tiles/region_tiles.json").readText())
             .asJsonObject["tiles"].asJsonArray
-        points = tiles.associate {
+        points = junctions ?: tiles.associate {
             val tile = JsonParser.parseString(it.asJsonObject["content"].asString).asJsonObject
             val xy = tile["position"].asJsonArray
             labels.getValue(tile["label"].asString) to Point(
@@ -83,9 +83,18 @@ internal class PilotGraph(private val snapshot: Snapshot) {
             route.geometryNodes.last() != end || end !in points) return null
         return LivePlan(pack, requestId, end, origin, diagram, candidates = { pose ->
             val position = requireNotNull(pose.positionEnu)
-            diagram.nodes.map { (node, xy) ->
-                RoadSegmentCandidate(node, hypot(xy.east - position[0], xy.north - position[1]),
-                    headingDiffRad = 0.0, reachableFromPrevious = true, isOneWayCompatible = true)
+            val velocity = pose.velocityEnu
+            val course = velocity?.takeIf { hypot(it[0],it[1]) >= 1.5 }?.let { kotlin.math.atan2(it[0],it[1]) }
+            val junctions = diagram.nodes.map { (node, xy) ->
+                RoadSegmentCandidate(node, hypot(xy.east - position[0], xy.north - position[1]))
+            }
+            val near = junctions.filter { it.distanceM <= (pose.horizontalBoundM ?: 0.0) }.map { it.segmentId }
+            junctions + diagram.roads.mapNotNull { (from,to) ->
+                if (from in near || to in near) return@mapNotNull null
+                val a = diagram.nodes.getValue(from)
+                val b = diagram.nodes.getValue(to)
+                com.aeronavis.core.navigation.matching.projectRoad(from,to,a.east,a.north,b.east,b.north,
+                    position[0],position[1],course)
             }
         }, calculate = { ticket ->
             Reply(pack, router.submitRequest(ticket.request))

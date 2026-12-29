@@ -55,7 +55,37 @@ class NominalPosePropagator(
     fun rebaseOrigin(state: NominalState, newOrigin: EnuOrigin): NominalState {
         val ecef = enuToEcef(state.positionEnu, state.origin)
         val newEnu = ecefToEnu(ecef, newOrigin)
-        return state.copy(origin = newOrigin, positionEnu = newEnu)
+        val rotation = frameRotation(state.origin, newOrigin)
+        return state.copy(origin = newOrigin, positionEnu = newEnu,
+            velocityEnu = rotateVector(rotation, state.velocityEnu),
+            quaternionWxyz = normalizeQuaternion(multiplyQuaternions(rotation, state.quaternionWxyz)))
+    }
+
+    // Columns of ENU expressed in ECEF: Rz(lon + pi/2) Rx(pi/2 - lat).
+    private fun frameRotation(old: EnuOrigin, new: EnuOrigin): DoubleArray {
+        fun frame(p: EnuOrigin) = multiplyQuaternions(
+            expMapQuaternion(doubleArrayOf(0.0, 0.0, Math.toRadians(p.lonDeg + 90))),
+            expMapQuaternion(doubleArrayOf(Math.toRadians(90 - p.latDeg), 0.0, 0.0)))
+        val n = frame(new)
+        return multiplyQuaternions(doubleArrayOf(n[0], -n[1], -n[2], -n[3]), frame(old))
+    }
+
+    fun rebase(state: NominalState, covariance: com.aeronavis.core.fusion.covariance.CovarianceMatrix15,
+               origin: EnuOrigin): Pair<NominalState, com.aeronavis.core.fusion.covariance.CovarianceMatrix15> {
+        val q = frameRotation(state.origin, origin)
+        val axes = Array(3) { axis -> rotateVector(q, DoubleArray(3).also { it[axis] = 1.0 }) }
+        val rotation = DoubleArray(9) { axes[it % 3][it / 3] }
+        val result = com.aeronavis.core.fusion.covariance.ErrorStateCovariance.transformOnOriginChange(covariance, rotation)
+        require(result is com.aeronavis.core.fusion.covariance.CovarianceValidationResult.Valid)
+        return rebaseOrigin(state, origin) to result.matrix
+    }
+
+    fun inject(state: NominalState, dx: DoubleArray): NominalState {
+        fun add(x: DoubleArray, offset: Int) = DoubleArray(3) { x[it] + dx[it + offset] }
+        return state.copy(positionEnu = add(state.positionEnu, 0), velocityEnu = add(state.velocityEnu, 3),
+            quaternionWxyz = normalizeQuaternion(multiplyQuaternions(state.quaternionWxyz,
+                expMapQuaternion(dx.copyOfRange(6, 9)))),
+            accelBiasMps2 = add(state.accelBiasMps2, 9), gyroBiasRadPerSec = add(state.gyroBiasRadPerSec, 12))
     }
 
     private fun expMapQuaternion(theta: DoubleArray): DoubleArray {

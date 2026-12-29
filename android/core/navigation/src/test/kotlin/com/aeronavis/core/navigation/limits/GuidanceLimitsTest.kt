@@ -13,6 +13,7 @@ class GuidanceLimitsTest {
 
     @Test
     fun `checks 9_99s, 10_00s, and 10_01s boundaries`() {
+        assertEquals(LimitDecision.PAUSED, table.evaluate(key, -1, false, true, true))
         assertEquals(LimitDecision.ESTIMATED_ALLOWED, table.evaluate(key, 9_990_000_000L, false, true, true))
         assertEquals(LimitDecision.PAUSED, table.evaluate(key, 10_000_000_000L, false, true, true))
         assertEquals(LimitDecision.PAUSED, table.evaluate(key, 10_010_000_000L, false, true, true))

@@ -38,4 +38,14 @@ class LocalCarRouterTest {
         assertEquals(RouteStatus.DISCONNECTED, res.status)
         assertEquals(emptyList<Maneuver>(), res.maneuvers)
     }
+
+    @Test fun legalAlternativeKeepsChosenParallelEdge() {
+        val router = LocalCarRouter(setOf("a","b","c","d"), listOf(
+            GraphEdge("a","b",1.0), GraphEdge("b","d",1.0), GraphEdge("a","c",10.0),
+            GraphEdge("a","c",1.0), GraphEdge("c","b",1.0), GraphEdge("a","d",0.1,false)
+        ), setOf("a->b" to "b->d"))
+        val result = router.submitRequest(RouteRequest("test",1,"v","a","d"))
+        assertEquals(listOf("a","c","b","d"),result.geometryNodes)
+        assertEquals(3.0,result.maneuvers.sumOf { it.distanceM },0.0)
+    }
 }

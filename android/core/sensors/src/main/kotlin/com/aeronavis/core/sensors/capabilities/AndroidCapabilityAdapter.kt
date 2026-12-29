@@ -5,7 +5,6 @@ import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.location.GnssStatus
 import android.location.LocationManager
-import android.os.Build
 import android.os.SystemClock
 
 /**
@@ -44,11 +43,8 @@ class AndroidCapabilityAdapter(private val context: Context) {
             else -> SignalAvailability.UNAVAILABLE
         }
 
-        val rawGnss = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            SignalAvailability.OBSERVED
-        } else {
-            SignalAvailability.UNKNOWN
-        }
+        // Platform API availability alone is not evidence of raw measurements.
+        val rawGnss = SignalAvailability.UNKNOWN
 
         val irnss = extractIrnss(latestGnssStatus, gnssStatusTimeNs)
 

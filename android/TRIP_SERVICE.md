@@ -1,5 +1,19 @@
 # Precise location and trip service
 
+## Disposable emulator regression
+
+On a test-only API 30 emulator with pilot-1 installed, grant the mock-location app-op and pass syntheticPilot=true to the instrumentation runner. See the [exact steps](../docs/reports/AERONAVIS_TEST_AND_ACCURACY_VALIDATION.md). The provider is removed in a finally block. PreviewActivity shows historyPanel after stop. The test targets the synthetic journey and does not run a physical drive.
+
+
+## Current debug pilot and release boundary
+
+The sample trip below exercises service ownership only. Preview routes opens the synthetic local journey. TripService starts one location listener and an IMU-only SensorCaptureAdapter using a HandlerThread. The IMU interval request is 10 ms. Observed rates come from elapsed-realtime measurement timestamps. TripMotion uses a 50 ms reorder window, single-use accel/gyro pairs at most 10 ms apart, a 100 ms gap boundary and a 200 ms admission age limit. Invalid samples interrupt pairing. SensorHealthMonitor receives per-stream cadence, loss counters and Android thermal state. ActiveDrive shows measured pair cadence or unavailability. Absolute rates, delivery latency, accuracy transitions and listener shutdown require hardware verification.
+
+Location callback age is measured under the estimator lock. Timely accepted fixes enter TripCoordinator. Heading is unavailable below 1.5 m/s. Unknown mount and yaw keep car constraints disabled. Device rotation uses the Android rotation vector adjusted for geomagnetic declination. Uncalibrated predictions stay outside guidance. They cannot extend a maneuver or bridge an outage. No calibration UI or verified vehicle-frame initialization exists. Require qualified rest and motion alignment, bias and clock verification, validated covariance and device decision before changing that boundary.
+
+On stop, the service snapshots totals before detachment. LocalHistory captures consent and saves on IO. Tracked distance sums accepted matched position chords over short intervals. It includes possible GNSS jitter. Unknown time excludes covered intervals. Outage totals measure time beyond the freshness limit since a previous acceptable observation. They are operational counters, not independently measured GNSS outage durations. End stops on user action after arrival. Force-kill durability and process recovery are unverified. Read the Android instrumentation test alongside the JVM migration test before rollout.
+
+
 Issue #11 · FR-002 · NFR-005 · NFR-006
 
 Open **Preview sample trip** in a debug build. The fixed A → B example lets a tester exercise service ownership while the local router is under development. It has no map, verified region or maneuvers. Release builds omit this shortcut. A future real Start must use the matching verified preview and lease from the [trip contract](../docs/contracts/trip/README.md).

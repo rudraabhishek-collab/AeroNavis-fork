@@ -11,6 +11,8 @@ class GnssQualityStateMachine(
     private var reason = QualityReasonCode.INITIALIZING
     private var lastAcceptedObsTimeNs: Long? = null
     private var recoveryCount = 0
+    private var lastSeenNs = -1L
+    private var clockNs = -1L
 
     fun currentStatus(): QualityStatus = QualityStatus(
         state = state,
@@ -23,6 +25,8 @@ class GnssQualityStateMachine(
      * Advances the freshness timer even when no callbacks arrive.
      */
     fun tick(nowNs: Long): QualityStatus {
+        if (nowNs < clockNs) return currentStatus()
+        clockNs = nowNs
         val last = lastAcceptedObsTimeNs ?: return currentStatus()
         if (nowNs - last >= config.outageTimeoutNs && state != FixQualityState.OUTAGE) {
             state = FixQualityState.OUTAGE
@@ -38,7 +42,13 @@ class GnssQualityStateMachine(
         acceptedByGate: Boolean,
         horizAccuracyM: Double
     ): QualityStatus {
-        if (!acceptedByGate) {
+        if (nowNs < clockNs) return currentStatus()
+        tick(nowNs)
+        if (obsTimeNs <= lastSeenNs || obsTimeNs > nowNs || nowNs - obsTimeNs >= config.outageTimeoutNs) {
+            return currentStatus()
+        }
+        lastSeenNs = obsTimeNs
+        if (!acceptedByGate || !horizAccuracyM.isFinite() || horizAccuracyM <= 0) {
             if (state == FixQualityState.RECOVERY) {
                 state = FixQualityState.OUTAGE
                 reason = QualityReasonCode.RENEWED_LOSS

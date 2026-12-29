@@ -22,6 +22,8 @@ class TripReplayTests(unittest.TestCase):
             TripEvent(3_000_000_000, True, False, True, restarted=True),
         ]
         out = replay_trip(events)
+        from dataclasses import replace
+        self.assertEqual(out, replay_trip([replace(e, is_reflected=False) for e in events]))
         self.assertEqual(out[1]["reason"], "REFLECTED_FIX_REJECTED")
         self.assertEqual(out[1]["reroutes"], 0)
         self.assertIsNone(out[2]["pos_en"])

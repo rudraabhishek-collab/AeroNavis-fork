@@ -29,6 +29,14 @@ FIXTURE_DIR = (
 
 
 class TripArchiveReaderTests(unittest.TestCase):
+    def test_intake_preserves_provenance_and_rejects_short_streams(self):
+        from ml.src.data.archive.intake import screen
+        result = screen([FIXTURE_DIR], source="fixture", version="v1", license_reference="test only")
+        self.assertEqual(result["drives"][0]["status"], "REJECT_TIMING")
+        self.assertEqual(len(result["drives"][0]["manifest_sha256"]),64)
+        with self.assertRaises(ValueError):
+            screen([FIXTURE_DIR], source="fixture", version="v1", license_reference="")
+
     def test_reads_valid_synthetic_archive(self) -> None:
         seen: set[str] = set()
         archive = read_trip_archive(FIXTURE_DIR, seen_drive_ids=seen)

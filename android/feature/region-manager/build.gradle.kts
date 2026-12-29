@@ -37,6 +37,7 @@ tasks.test {
 tasks.register<Exec>("offlineTest") {
     dependsOn(tasks.testClasses)
     val runtime = sourceSets.test.get().runtimeClasspath
+    inputs.files(runtime)
     doFirst {
         commandLine("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
             "${System.getProperty("java.home")}/bin/java", "-Djava.awt.headless=true",
