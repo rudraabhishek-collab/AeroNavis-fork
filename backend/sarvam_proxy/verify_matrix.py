@@ -5,6 +5,7 @@ import asyncio
 import base64
 import io
 import os
+import secrets
 import subprocess
 import sys
 import unicodedata
@@ -106,7 +107,7 @@ async def probe(client, code):
 async def run(codes, formats):
     failed = False
     transport = httpx.ASGITransport(app=proxy.app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://local") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://local", headers={"Authorization": "Bearer " + os.environ["VOICE_GATEWAY_TOKEN"]}) as client:
         for code in codes:
             try:
                 audio, text, score = await probe(client, code)
@@ -158,7 +159,7 @@ def main():
                                  event_hooks={"response": [verify_response]})
 
     with patch.object(proxy, "SARVAM_BASE_URL", ORIGIN), patch.object(proxy, "_upstream_client", upstream), \
-            patch.dict(os.environ, {"SARVAM_API_KEY": key.strip()}):
+            patch.dict(os.environ, {"SARVAM_API_KEY": key.strip(), "VOICE_GATEWAY_TOKEN": secrets.token_urlsafe(32)}):
         try:
             return asyncio.run(run([args.language] if args.language else SUPPORTED_LANGUAGES, args.formats))
         except StopRun as exc:

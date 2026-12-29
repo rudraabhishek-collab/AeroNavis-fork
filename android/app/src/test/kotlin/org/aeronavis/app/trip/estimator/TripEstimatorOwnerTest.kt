@@ -58,7 +58,7 @@ class TripEstimatorOwnerTest {
 
     @Test
     fun fusedCarTraceAccountsForEveryEventAndProducesFiniteBounds() {
-        val owner = TripEstimatorOwner("trip-1", origin)
+        val owner = TripEstimatorOwner("trip-1", origin, alignedAtStart = true)
         val seed = owner.processEvent(gnss("trip-1", "boot-1", 10 * s, 0.0, 0.0))
         assertTrue(seed.poseValid)
         assertEquals(EstimatorMode.FUSED_CAR, seed.mode)
@@ -90,7 +90,7 @@ class TripEstimatorOwnerTest {
 
     @Test
     fun slowUiConsumerNeverDropsEstimatorSamples() = runBlocking {
-        val owner = TripEstimatorOwner("trip-ui", origin)
+        val owner = TripEstimatorOwner("trip-ui", origin, alignedAtStart = true)
         val uiObserved = mutableListOf<Long>()
         val collector = launch {
             owner.uiPoseFlow.collect { pose ->
@@ -118,7 +118,7 @@ class TripEstimatorOwnerTest {
 
     @Test
     fun staleSessionRejectedAndBootEpochChangeResetsSafely() {
-        val owner = TripEstimatorOwner("trip-active", origin)
+        val owner = TripEstimatorOwner("trip-active", origin, alignedAtStart = true)
         owner.processEvent(gnss("trip-active", "boot-1", 10 * s, 0.0, 0.0))
         val afterStale = owner.processEvent(gnss("trip-old", "boot-1", 11 * s, 500.0, 500.0))
         assertEquals(1L, owner.counters.rejectedStaleSession)
@@ -136,7 +136,7 @@ class TripEstimatorOwnerTest {
 
     @Test
     fun satelliteOnlyModeWhenHealthInvalidAndMountLoss() {
-        val owner = TripEstimatorOwner("trip-sat", origin)
+        val owner = TripEstimatorOwner("trip-sat", origin, alignedAtStart = true)
         owner.processEvent(gnss("trip-sat", "boot-1", 10 * s, 10.0, 20.0))
         val badHealth = HealthEvent(
             timestampNs = 10 * s + 50 * ms,
@@ -182,7 +182,7 @@ class TripEstimatorOwnerTest {
 
     @Test
     fun sensorGapNonFiniteAndMahalanobisSpikeFailClosed() {
-        val owner = TripEstimatorOwner("trip-guard", origin)
+        val owner = TripEstimatorOwner("trip-guard", origin, alignedAtStart = true)
         owner.processEvent(gnss("trip-guard", "boot-1", 10 * s, 0.0, 0.0))
 
         // Huge GNSS multipath jump -> Mahalanobis rejected, pose stays safe
@@ -205,5 +205,33 @@ class TripEstimatorOwnerTest {
         assertEquals(1L, owner.counters.nonFiniteResets)
         assertTrue(EstimatorReason.NON_FINITE_GUARD in afterNan.reasonCodes)
         assertTrue(owner.counters.allEventsAccounted)
+    }
+
+    @Test fun satelliteRejectsTeleportAndDuplicateWhileRealPairsReachOwner() {
+        val owner = TripEstimatorOwner("live",origin)
+        val seed = owner.processEvent(gnss("live","live",s,0.0,0.0))
+        val motion = TripMotion(owner,origin)
+        motion.anchor(seed,0.0)
+        motion.orientation(s,doubleArrayOf(1.0,0.0,0.0,0.0))
+        for (i in 1..70) {
+            val t = s + i*10*ms
+            for (source in com.aeronavis.core.sensors.capture.ImuSource.entries) {
+                val v = if (source.name == "ACCEL") floatArrayOf(0f,0f,9.80665f) else FloatArray(3)
+                motion.accept(com.aeronavis.core.sensors.capture.CapturedImuSample(source,t,t,v,3))
+            }
+        }
+        assertEquals(100,motion.health.pairHz)
+        assertTrue(motion.health.predictions > 50)
+        val delayed = owner.observe(gnss("live","live",s + 620 * ms,1.0,0.0).candidate) { s + 680 * ms }
+        assertEquals(FixQualityState.GOOD,delayed.fixQuality)
+        motion.checkHealth(s + 700 * ms, com.aeronavis.core.sensors.health.ThermalLevel.CRITICAL)
+        assertTrue(motion.status!!.trackingInvalid)
+        assertEquals(100.0,motion.status!!.gyroRateHz!!,0.1)
+        assertTrue(owner.counters.consumedImu > 50)
+        owner.processEvent(gnss("live","live",s,0.0,0.0))
+        val spike = owner.processEvent(gnss("live","live",2*s,300.0,0.0))
+        assertFalse(spike.authorizesExactManeuver)
+        assertEquals(1.0,spike.positionEnu!![0],0.0)
+        assertEquals(2L,owner.counters.rejectedGnss)
     }
 }

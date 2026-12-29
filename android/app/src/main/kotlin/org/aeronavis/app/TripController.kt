@@ -43,10 +43,15 @@ internal class TripController {
         return id
     }
 
-    fun location(id: String, access: Access, time: Long, lat: Double, lon: Double, accuracy: Double) {
+    fun activeTrip(id: String) = coordinator?.takeIf { state.value.id == id }
+
+    fun motion(id: String) = coordinator?.motion?.takeIf { state.value.id == id }
+
+    fun location(id: String, access: Access, time: Long, lat: Double, lon: Double, accuracy: Double,
+        declination: Double? = null, speed: Double? = null, course: Double? = null) {
         onFix(id, access)
         if (state.value.id == id && state.value.phase == Phase.ACTIVE) {
-            coordinator?.location(time, lat, lon, accuracy)
+            coordinator?.location(time, lat, lon, accuracy, declination, speed, course)
         }
     }
 

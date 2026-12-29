@@ -12,7 +12,7 @@ class LocalCarRouter(
     edges: List<GraphEdge>,
     private val bannedTurns: Set<Pair<String, String>> = emptySet() // banned (prev->curr, curr->next) via "prev->curr->next" or edge pair
 ) {
-    private val adj: Map<String, List<GraphEdge>> = edges.groupBy { it.from }
+    private val adj: Map<String, List<GraphEdge>> = edges.onEach { require(it.from in nodes && it.to in nodes && it.distanceM.isFinite() && it.distanceM >= 0) }.filter { it.carAllowed }.groupBy { it.from }
     private val latestRequestByTrip = ConcurrentHashMap<String, Long>()
 
     fun submitRequest(request: RouteRequest): RouteResult {
@@ -25,63 +25,48 @@ class LocalCarRouter(
             return RouteResult(request.tripId, request.requestId, request.regionVersion, RouteStatus.OUTSIDE_COVERAGE)
         }
 
-        val dist = HashMap<String, Double>()
-        val prev = HashMap<String, String?>()
-        val pq = PriorityQueue<Pair<String, Double>>(compareBy { it.second })
-
-        dist[request.startNode] = 0.0
-        prev[request.startNode] = null
-        pq.add(request.startNode to 0.0)
-
+        // Turn legality depends on the incoming directed edge, not just the junction.
+        data class Arrival(val node: String, val via: GraphEdge?)
+        val start = Arrival(request.startNode, null)
+        val dist = hashMapOf(start to 0.0)
+        val prev = HashMap<Arrival, Arrival>()
+        val pq = PriorityQueue<Pair<Arrival, Double>>(compareBy { it.second })
+        pq.add(start to 0.0)
+        var end: Arrival? = null
         while (pq.isNotEmpty()) {
-            if (latestRequestByTrip[request.tripId] != request.requestId) {
+            if (latestRequestByTrip[request.tripId] != request.requestId)
                 return RouteResult(request.tripId, request.requestId, request.regionVersion, RouteStatus.SUPERSEDED_CANCELLED)
+            val (u, d) = pq.remove()
+            if (d != dist[u]) continue
+            if (u.node == request.endNode) {
+                end = u
+                break
             }
-            val (u, d) = pq.poll()!!
-            if (d > (dist[u] ?: Double.POSITIVE_INFINITY)) continue
-            if (u == request.endNode) break
-
-            for (edge in adj[u].orEmpty()) {
-                val p = prev[u]
-                if (p != null && ("$p->$u" to "${edge.from}->${edge.to}") in bannedTurns) {
-                    continue
-                }
-                val nd = d + edge.distanceM
-                if (nd < (dist[edge.to] ?: Double.POSITIVE_INFINITY)) {
-                    dist[edge.to] = nd
-                    prev[edge.to] = u
-                    pq.add(edge.to to nd)
+            for (edge in adj[u.node].orEmpty()) {
+                val incoming = u.via
+                if (incoming != null && ("${incoming.from}->${u.node}" to "${edge.from}->${edge.to}") in bannedTurns) continue
+                val next = Arrival(edge.to, edge)
+                val cost = d + edge.distanceM
+                if (cost < (dist[next] ?: Double.POSITIVE_INFINITY)) {
+                    dist[next] = cost
+                    prev[next] = u
+                    pq.add(next to cost)
                 }
             }
         }
-
-        if (request.endNode !in dist) {
-            return RouteResult(request.tripId, request.requestId, request.regionVersion, RouteStatus.DISCONNECTED)
+        val goal = end ?: return RouteResult(request.tripId, request.requestId, request.regionVersion, RouteStatus.DISCONNECTED)
+        val arrivals = generateSequence(goal) { prev[it] }.toList().asReversed()
+        val path = arrivals.map { it.node }
+        val maneuvers = arrivals.mapNotNull { it.via }.map {
+            Maneuver("Proceed from ${it.from} to ${it.to}", it.distanceM, it.from, it.to)
         }
-
-        val path = mutableListOf<String>()
-        var cur: String? = request.endNode
-        while (cur != null) {
-            path.add(cur)
-            cur = prev[cur]
-        }
-        path.reverse()
-
-        val maneuvers = mutableListOf<Maneuver>()
-        for (i in 0 until path.size - 1) {
-            val from = path[i]
-            val to = path[i + 1]
-            val edgeDist = adj[from]?.first { it.to == to }?.distanceM ?: 0.0
-            maneuvers.add(Maneuver("Proceed from $from to $to", edgeDist, from, to))
-        }
-
         return RouteResult(
             tripId = request.tripId,
             requestId = request.requestId,
             regionVersion = request.regionVersion,
             status = RouteStatus.SUCCESS,
             maneuvers = maneuvers,
-            totalDistanceM = dist[request.endNode] ?: 0.0,
+            totalDistanceM = dist.getValue(goal),
             geometryNodes = path
         )
     }

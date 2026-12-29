@@ -30,6 +30,7 @@ class TripCoordinatorTest {
     private val released = CompletableDeferred<Unit>()
     private lateinit var restart: suspend () -> LivePlan
     private val restartedRelease = CompletableDeferred<Unit>()
+    private lateinit var fixes: Map<String, org.aeronavis.maps.search.Point>
     private lateinit var graph: PilotGraph
     private lateinit var control: CoroutineDispatcher
 
@@ -64,7 +65,14 @@ class TripCoordinatorTest {
                 val ready = withTimeout(5000) { preview.state.first { it.routePhase == PreviewPhase.READY } }
                 assertEquals("B", ready.route!!.geometryNodes.first())
                 val lease = requireNotNull(repo.pin(region))
-                val live = PilotGraph(lease.snapshot)
+                // Keep one-second movements physically plausible despite kilometre-scale artwork.
+                val anchor = graph.points.getValue("C")
+                fixes = graph.points.keys.associateWith { node ->
+                    org.aeronavis.maps.search.Point(
+                        anchor.longitude + if (node in listOf("A","B")) 0.0003 else 0.0,
+                        anchor.latitude + if (node in listOf("D","B")) 0.0003 else 0.0)
+                }
+                val live = PilotGraph(lease.snapshot, fixes)
                 assertNull(live.plan(ready, request + 1) {})
                 assertNull(live.plan(ready.copy(manifestDigest = "other"), request) {})
                 val plan = requireNotNull(live.plan(ready, request) {
@@ -78,7 +86,7 @@ class TripCoordinatorTest {
                     val next = requireNotNull(preview.requestRoutePreview())
                     val valid = preview.state.first { it.routePhase == PreviewPhase.READY }
                     val newPin = requireNotNull(repo.pin(region))
-                    requireNotNull(PilotGraph(newPin.snapshot).plan(valid, next) {
+                    requireNotNull(PilotGraph(newPin.snapshot, fixes).plan(valid, next) {
                         newPin.close()
                         restartedRelease.complete(Unit)
                     })
@@ -117,7 +125,7 @@ class TripCoordinatorTest {
         assertFalse(trips.attach(id) { fail() })
         val state = requireNotNull(trips.state.value.journey)
         fun fix(node: String, step: Long = 1_000_000_000L) {
-            val pt = graph.points.getValue(node)
+            val pt = fixes.getValue(node)
             clock += step
             trips.location(id, Access.READY, clock, pt.latitude, pt.longitude, 4.0)
         }
@@ -186,7 +194,7 @@ class TripCoordinatorTest {
         assertTrue(fresh.attach(next) {})
         fresh.location(id, Access.READY, clock, 0.0, 0.0, 1.0)
         assertEquals(Stage.ACQUIRING, fresh.state.value.journey!!.value.stage)
-        val pt = graph.points.getValue("C")
+        val pt = fixes.getValue("C")
         repeat(3) {
             clock += 1_000_000_000L
             fresh.location(next, Access.READY, clock, pt.latitude, pt.longitude, 4.0)
@@ -197,7 +205,7 @@ class TripCoordinatorTest {
         assertNull(fresh.state.value.id)
     }
     private fun TripCoordinator.observe(node: String, count: Int = 3) {
-        val point = graph.points.getValue(node)
+        val point = fixes.getValue(node)
         repeat(count) {
             clock += 1_000_000_000L
             location(clock, point.latitude, point.longitude, 4.0)
@@ -270,7 +278,7 @@ class TripCoordinatorTest {
             plan.calculate(ticket)
         })
         val owner = TripCoordinator("trip", guarded, control, { clock }, { true })
-        val pt = graph.points.getValue("C")
+        val pt = fixes.getValue("C")
         owner.location(clock - 1, pt.latitude, pt.longitude, 4.0)
         assertEquals(Pause.POSITION, owner.state.value.reason)
         owner.location(clock, pt.latitude, pt.longitude, 90.0)
@@ -384,5 +392,38 @@ class TripCoordinatorTest {
             finish.countDown()
             owner.stop {}
         }
+    }
+
+    @Test fun reflectedSequenceCannotAdvanceOrReroute() = journey { plan ->
+        val owner = TripCoordinator("replay",plan,control,{ clock },{ true })
+        try {
+            owner.observe("C")
+            val guiding = owner.state.first { it.stage == Stage.GUIDING }
+            val pt = fixes.getValue("C")
+            repeat(3) {
+                clock += 1_000_000_000L
+                owner.location(clock,pt.latitude + 0.004,pt.longitude,3.0)
+                val state = owner.state.value
+                assertEquals(Stage.PAUSED,state.stage)
+                assertEquals(guiding.route,state.route)
+                assertEquals(guiding.lastFix,state.lastFix)
+                assertNull(state.instruction)
+                assertNull(state.pending)
+            }
+        } finally { owner.stop {} }
+    }
+
+    @Test fun halfwayUsesCurrentDirectedLeg() = journey { plan ->
+        val owner = TripCoordinator("project",plan,control,{ clock },{ true })
+        try {
+            owner.observe("C")
+            val live = owner.state.first { it.stage == Stage.GUIDING }
+            val start = fixes.getValue("C")
+            val end = fixes.getValue("A")
+            clock += 1_000_000_000L
+            owner.location(clock,start.latitude,(start.longitude+end.longitude)/2,2.0, speed=15.0, course=Math.PI/2)
+            assertEquals(live.nextDistanceM!!/2, owner.state.value.nextDistanceM!!,1e-4)
+            assertEquals(live.instruction,owner.state.value.instruction)
+        } finally { owner.stop {} }
     }
 }

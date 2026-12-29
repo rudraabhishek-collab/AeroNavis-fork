@@ -23,7 +23,8 @@ data class GuidancePolicyInput(
     val remainingApprovedHorizonS: Double = 0.0,
     val candidateManeuvers: List<String>,
     val networkAvailable: Boolean,
-    val offRouteReliableFixCount: Int = 0
+    val offRouteReliableFixCount: Int = 0,
+    val satelliteOnly: Boolean = false
 )
 
 data class GuidanceDecision(

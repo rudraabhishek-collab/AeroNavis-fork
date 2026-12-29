@@ -29,6 +29,8 @@ def fixture_wav(rate=16000, silent=False):
 
 class MatrixTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch.dict("os.environ", {"VOICE_GATEWAY_TOKEN": "x" * 32}))
+        self.enterContext(patch.object(proxy, "_calls", proxy.deque()))
         self.calls = []
         self.code = "en-IN"
         self.clip = fixture_wav()
@@ -64,8 +66,36 @@ class MatrixTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(proxy, "_upstream_client",
                                        lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake))))
         self.client = await self.enterAsyncContext(httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=proxy.app), base_url="https://local.invalid"
+            transport=httpx.ASGITransport(app=proxy.app), base_url="https://local.invalid", headers={"Authorization": "Bearer " + "x"*32}
         ))
+
+    async def test_missing_secrets_and_bad_replies(self):
+        with patch.dict("os.environ", {"VOICE_GATEWAY_TOKEN": ""}):
+            self.assertEqual((await self.client.post("/api/v1/voice/translate",json={})).status_code,503)
+        with patch.object(proxy, "_upstream_client", lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(lambda request: httpx.Response(200,json={"audios":["invalid"]})))):
+            voice = await self.client.post("/api/v1/voice/synthesize",json={"text":"test","target_language_code":"hi-IN"})
+            self.assertEqual(voice.status_code,502)
+            transcript = await self.client.post("/api/v1/voice/transcribe",files={"file":("query.wav",self.audio,"audio/wav")})
+            self.assertEqual(transcript.status_code,502)
+
+    async def test_admission_and_upstream_failures(self):
+        url = "/api/v1/voice/translate"
+        payload = {"text": "sample", "target_language_code": "hi-IN"}
+        denied = await self.client.post(url,json=payload,headers={"Authorization":"invalid"})
+        self.assertEqual(denied.status_code,401)
+        with patch.object(proxy, "CALLS_PER_MINUTE", 0):
+            self.assertEqual((await self.client.post(url,json=payload)).status_code,429)
+        def timeout(request):
+            raise httpx.ReadTimeout("private upstream message")
+        for handler, expected in [(timeout,504), (lambda r: httpx.Response(200,json={}),502),
+                                  (lambda r: httpx.Response(200,content=b"private"),502),
+                                  (lambda r: httpx.Response(403,content=b"private"),502)]:
+            with patch.object(proxy,"_upstream_client",lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))):
+                reply = await self.client.post(url,json=payload)
+                self.assertEqual(reply.status_code,expected)
+                self.assertNotIn("private",reply.text)
+        self.assertFalse(self.calls)
 
     async def test_catalog_matches_both_android_enums(self):
         self.assertEqual(set(CODES), set(SUPPORTED_LANGUAGES))

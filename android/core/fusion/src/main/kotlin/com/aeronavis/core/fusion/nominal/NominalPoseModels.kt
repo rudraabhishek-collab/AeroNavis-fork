@@ -13,5 +13,6 @@ data class NominalState(
     val velocityEnu: DoubleArray,
     val quaternionWxyz: DoubleArray, // Hamilton [w, x, y, z], body-to-ENU
     val accelBiasMps2: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0),
-    val gyroBiasRadPerSec: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0)
+    val gyroBiasRadPerSec: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0),
+    val lastGnssNs: Long? = null
 )

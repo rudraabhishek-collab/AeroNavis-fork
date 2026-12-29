@@ -44,7 +44,7 @@ class CovarianceMatrix15(val data: DoubleArray) {
         val out = DoubleArray(DIM * DIM)
         for (i in 0 until DIM) {
             for (j in i until DIM) {
-                val avg = 0.5 * (this[i, j] + this[j, i])
+                val avg = this[i, j] * 0.5 + this[j, i] * 0.5
                 out[i * DIM + j] = avg
                 out[j * DIM + i] = avg
             }
@@ -56,6 +56,7 @@ class CovarianceMatrix15(val data: DoubleArray) {
         symmetryTol: Double = 1e-10,
         psdTol: Double = -1e-12
     ): CovarianceValidationResult {
+        require(symmetryTol.isFinite() && symmetryTol >= 0 && psdTol.isFinite() && psdTol <= 0)
         for (v in data) {
             if (!v.isFinite()) {
                 return CovarianceValidationResult.Invalid("Non-finite covariance entry")
@@ -68,8 +69,16 @@ class CovarianceMatrix15(val data: DoubleArray) {
                 }
             }
         }
-        // Symmetrized LDL^T check for positive semidefiniteness
+        // Congruence scale to correlation units before LDL^T. A zero
+        // variance implies an exactly zero row by Cauchy-Schwarz.
+        for (i in 0 until DIM) {
+            if (this[i, i] < 0.0 || (this[i, i] == 0.0 &&
+                    (0 until DIM).any { this[i, it] != 0.0 || this[it, i] != 0.0 })) {
+                return CovarianceValidationResult.Invalid("Invalid variance or nonzero null row")
+            }
+        }
         val sym = symmetrized()
+        val scales = DoubleArray(DIM) { kotlin.math.sqrt(this[it, it]) }
         val l = Array(DIM) { DoubleArray(DIM) }
         val d = DoubleArray(DIM)
         for (j in 0 until DIM) {
@@ -77,8 +86,8 @@ class CovarianceMatrix15(val data: DoubleArray) {
             for (k in 0 until j) {
                 sum += l[j][k] * l[j][k] * d[k]
             }
-            val dj = sym[j, j] - sum
-            if (dj < psdTol) {
+            val dj = (if (scales[j] == 0.0) 0.0 else 1.0) - sum
+            if (!dj.isFinite() || dj < psdTol) {
                 return CovarianceValidationResult.Invalid("Covariance not positive semidefinite at pivot $j ($dj)")
             }
             d[j] = if (dj > 0.0) dj else 0.0
@@ -88,7 +97,13 @@ class CovarianceMatrix15(val data: DoubleArray) {
                 for (k in 0 until j) {
                     off += l[i][k] * l[j][k] * d[k]
                 }
-                l[i][j] = if (d[j] > 1e-15) (sym[i, j] - off) / d[j] else 0.0
+                val corr = if (scales[i] == 0.0 || scales[j] == 0.0) 0.0
+                    else sym[i, j] / scales[i] / scales[j]
+                val residual = corr - off
+                if (!residual.isFinite() || (d[j] <= 1e-15 && kotlin.math.abs(residual) > -psdTol)) {
+                    return CovarianceValidationResult.Invalid("Inconsistent null pivot")
+                }
+                l[i][j] = if (d[j] > 1e-15) residual / d[j] else 0.0
             }
         }
         return CovarianceValidationResult.Valid(sym)

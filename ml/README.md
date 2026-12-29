@@ -1,5 +1,15 @@
 # AI/ML Research & Export (`ml/`)
 
+## Remediation evidence for the 100 Hz contract
+
+No compatible licensed real cohort was found. IO-VNBD at approximately 10 Hz is excluded from the 100 Hz model. This checkout contains the review decision and no IO-VNBD importer. Do not reconstruct missing ticks. Keep archives, reference tracks, private manifests and checkpoints outside Git.
+
+1. In Python, pass approved private archive directories to `ml.src.data.archive.intake.screen` with source, version and license_reference. The existing reader verifies consent and checksums. The screen reports per-epoch cadence, rejects undersized or slow streams and detects duplicated IMU content. Its timing screen alone cannot establish licensing, mount stability or valid labels.
+2. Freeze drive assignments with `partition_drives` including protected grouping, lineage and content hashes. Follow [window preparation](src/data/windows/README.md) using an independent signed forward speed reference and approved PHONE-to-FLU rotation. Only training windows fit normalization.
+3. Call `ml.src.models.tcn.training.fit_head(windows, manifest, destination)` on all train and calibration drives. This experiment keeps the original seeded NumPy TCN backbone frozen. It selects output-head parameters by calibration NLL, compares velocity-change MAE to zero change and writes an exclusive NPZ with weights, config, normalization and history. It rejects sealed input, duplicate windows, split leakage, missing drives and nonfinite metrics. It does not train the full backbone or evaluate sealed trips.
+4. The current exporter reconstructs the synthetic checkpoint, independently of that NPZ. The synthetic float comparison passed and INT8 failed. Never install these outputs. The promotion gate requires the exact independent roster, valid statistics, eligible runtime manifest, artifact digest, tensor verification and LiteRT invocation. Obtain an independently frozen roster, test the trained checkpoint export bridge and repeat on the declared Android tier. No trained release model or new model card exists.
+
+
 Optional PyTorch TCN motion-assistance experiments, held-out evaluation, and LiteRT (CPU float & INT8) export.
 
 - **Owner:** `@shahkhushi0307`

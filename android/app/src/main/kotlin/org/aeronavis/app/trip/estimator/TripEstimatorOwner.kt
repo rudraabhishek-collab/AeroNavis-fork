@@ -38,7 +38,8 @@ class TripEstimatorOwner(
     private val propagator: NominalPosePropagator = NominalPosePropagator(),
     private val gnssFuser: GnssMeasurementFuser = GnssMeasurementFuser(),
     private val calibrationProfile: CalibrationProfile = CalibrationProfile("default", "baseline", 1.0, true),
-    private val optionalAssistanceEnabled: Boolean = false
+    private val optionalAssistanceEnabled: Boolean = false,
+    alignedAtStart: Boolean = false
 ) {
     private var versionSeq = 0L
     private var currentBootEpoch: String? = null
@@ -46,9 +47,10 @@ class TripEstimatorOwner(
     private var covariance: CovarianceMatrix15 = defaultCovariance()
     private var qualityMachine = GnssQualityStateMachine()
 
+    private var lastObservationNs = -1L
     private var healthTrackingInvalid = false
-    private var mountStable = true
-    private var yawResolved = true
+    private var mountStable = alignedAtStart
+    private var yawResolved = alignedAtStart
     private var latestReasons = linkedSetOf(EstimatorReason.NO_GNSS_FIX)
 
     var counters = EstimatorCounters()
@@ -70,6 +72,12 @@ class TripEstimatorOwner(
     )
     /** Conflated UI stream: a slow UI collector never drops estimator samples. */
     val uiPoseFlow: StateFlow<PublishedPose> = uiFlow.asStateFlow()
+
+    // Read callback age under the same lock as worker updates. The measurement time
+    // remains in the candidate. The filter clock also advances during a GNSS outage.
+    @Synchronized
+    fun observe(candidate: com.aeronavis.core.fusion.measurements.GnssCandidate, now: () -> Long): PublishedPose =
+        processEvent(EstimatorEvent.GnssFix(sessionId, sessionId, now(), candidate))
 
     @Synchronized
     fun processEvent(event: EstimatorEvent): PublishedPose {
@@ -286,26 +294,38 @@ class TripEstimatorOwner(
 
     private fun handleGnss(event: EstimatorEvent.GnssFix): PublishedPose {
         val c = event.candidate
-        if (c.posEnu.size < 2 || c.posEnu.any { !it.isFinite() } || !c.horizAccuracyM.isFinite() || c.horizAccuracyM <= 0.0) {
-            resetFilterState(EstimatorReason.NON_FINITE_GUARD)
-            counters = counters.copy(nonFiniteResets = counters.nonFiniteResets + 1)
-            return publish(event.measurementTimeNs, EstimatorMode.PAUSED_UNSAFE, poseValid = false, boundM = null)
-        }
-
         counters = counters.copy(consumedGnss = counters.consumedGnss + 1)
         val existing = nominalState
-        if (existing == null || healthTrackingInvalid || !mountStable || !yawResolved) {
-            // Seed or operate in honest satellite-only mode without relying on IMU drift.
+        val t = c.observationTimeNs
+        val satellite = healthTrackingInvalid || !mountStable || !yawResolved
+        fun reject(): PublishedPose {
+            counters = counters.copy(rejectedGnss = counters.rejectedGnss + 1)
+            latestReasons.add(EstimatorReason.MAHALANOBIS_REJECTED)
+            qualityMachine.onObservation(event.measurementTimeNs, t, false, c.horizAccuracyM)
+            return publish(event.measurementTimeNs, EstimatorMode.PAUSED_UNSAFE, existing != null, computeBoundM())
+        }
+        if (!gnssFuser.valid(c, event.measurementTimeNs) || t <= (existing?.lastGnssNs ?: -1L) ||
+            (existing != null && t < existing.timestampNs)) return reject()
+        if (t <= lastObservationNs) return reject()
+        lastObservationNs = t
+        val dt = (t - (existing?.timestampNs ?: t)) * 1e-9
+        if (existing != null && satellite) {
+            // No inertial prior. Bound reachable displacement and retain the full fix uncertainty.
+            val distance = kotlin.math.hypot(c.posEnu[0] - existing.positionEnu[0], c.posEnu[1] - existing.positionEnu[1])
+            val noise = sqrt(maxOf(covariance[0,0], covariance[1,1]) + c.horizAccuracyM * c.horizAccuracyM)
+            if (distance > 60.0 * dt + 3.0 * noise) return reject()
+        }
+        if (existing == null || satellite) {
             val sigma = c.horizAccuracyM.coerceAtLeast(1.0)
             val speed = c.speedMps
             val course = c.courseRad
-            val seededVel = if (speed != null && course != null && speed.isFinite() && course.isFinite()) {
+            val seededVel = if (speed != null && speed >= 1.5 && course != null && speed.isFinite() && course.isFinite()) {
                 doubleArrayOf(speed * kotlin.math.sin(course), speed * kotlin.math.cos(course), 0.0)
             } else {
                 doubleArrayOf(0.0, 0.0, 0.0)
             }
             nominalState = NominalState(
-                timestampNs = c.observationTimeNs,
+                timestampNs = c.observationTimeNs, lastGnssNs = t,
                 origin = origin,
                 positionEnu = doubleArrayOf(c.posEnu[0], c.posEnu[1], existing?.positionEnu?.getOrNull(2) ?: 0.0),
                 velocityEnu = seededVel,
@@ -330,12 +350,18 @@ class TripEstimatorOwner(
             return publish(event.measurementTimeNs, satMode, poseValid = true, boundM = boundM)
         }
 
-        val (updated, decision) = gnssFuser.fuse(
-            predictedAtObs = existing,
-            currentFilterTimeNs = event.measurementTimeNs,
-            horizVarEn = doubleArrayOf(covariance[0, 0], covariance[1, 1]),
-            candidate = c
-        )
+        // Short constant-velocity bridge to observation time, F = I + dt * dPosition/dVelocity.
+        if (dt > 0.1) return reject()
+        val prediction = existing.copy(timestampNs = t, positionEnu = DoubleArray(3) {
+            existing.positionEnu[it] + dt * existing.velocityEnu[it]
+        })
+        val p = covariance.copy()
+        for (i in 0..14) for (j in 0..14) {
+            if (i < 3) p[i,j] += dt * covariance[i+3,j]
+            if (j < 3) p[i,j] += dt * covariance[i,j+3]
+            if (i < 3 && j < 3) p[i,j] += dt * dt * covariance[i+3,j+3]
+        }
+        val (updated, posterior, decision) = gnssFuser.correct(prediction, event.measurementTimeNs, p, c)
         qualityMachine.onObservation(
             nowNs = event.measurementTimeNs,
             obsTimeNs = c.observationTimeNs,
@@ -344,6 +370,7 @@ class TripEstimatorOwner(
         )
         if (decision.accepted) {
             nominalState = updated
+            covariance = posterior
             counters = counters.copy(acceptedGnss = counters.acceptedGnss + 1)
             latestReasons.remove(EstimatorReason.MAHALANOBIS_REJECTED)
             latestReasons.add(EstimatorReason.HEALTHY_FUSED)
@@ -364,6 +391,7 @@ class TripEstimatorOwner(
 
     private fun resetFilterState(reason: EstimatorReason) {
         nominalState = null
+        lastObservationNs = -1L
         covariance = defaultCovariance()
         qualityMachine = GnssQualityStateMachine()
         latestReasons.clear()
@@ -380,7 +408,7 @@ class TripEstimatorOwner(
         boundM: Double?
     ): PublishedPose {
         val state = nominalState
-        val quality = qualityMachine.currentStatus().state
+        val quality = qualityMachine.tick(timestampNs).state
         val finiteOk = state == null || (
             state.positionEnu.all { it.isFinite() } &&
                 state.velocityEnu.all { it.isFinite() } &&
@@ -397,7 +425,7 @@ class TripEstimatorOwner(
         val authorizesManeuver = finalValid &&
             boundM != null &&
             (mode == EstimatorMode.FUSED_CAR || mode == EstimatorMode.SATELLITE_ONLY) &&
-            quality == FixQualityState.GOOD
+            quality == FixQualityState.GOOD && EstimatorReason.MAHALANOBIS_REJECTED !in reasons
 
         val pose = PublishedPose(
             version = ++versionSeq,

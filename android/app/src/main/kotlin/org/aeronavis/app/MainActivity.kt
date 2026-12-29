@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
                 ActiveDrive(journey)
                 return@MaterialTheme
             }
+            if (trip.phase == Phase.BROWSE && historyPanel()) return@MaterialTheme
             Surface(Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier.safeDrawingPadding()
@@ -115,6 +116,7 @@ class MainActivity : ComponentActivity() {
                     )
                     when (trip.phase) {
                         Phase.BROWSE -> {
+                            Button(onClick = { LocalHistory.show.value = true }) { Text("Trip history and privacy") }
                             if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
                                 Button(onClick = {
                                     startActivity(Intent().setClassName(this@MainActivity, "$packageName.RegionActivity"))

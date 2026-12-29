@@ -63,6 +63,8 @@ class ManifestSigner(Protocol):
 class TestHmacSigner:
     """Test-only external signing boundary for synthetic fixtures."""
 
+    __test__ = False
+
     key_id: str
     _secret: bytes
 

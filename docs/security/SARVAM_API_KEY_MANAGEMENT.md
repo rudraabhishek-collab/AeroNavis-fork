@@ -1,5 +1,10 @@
 # Sarvam AI API Key Management
 
+## Admission boundary
+
+Keep VOICE_GATEWAY_TOKEN separate from SARVAM_API_KEY. Supply both using backend secret management. Never place either in BuildConfig, launch arguments, logs or a tracked environment file. Authenticate users at the trusted gateway, restrict proxy ingress to it and rotate gateway credentials independently. See [access controls and limitations](../api/SARVAM_API_INTEGRATION.md).
+
+
 ## Security Principles
 
 1. **Never embed API keys in the Android app:** The Android APK (`:core:voice`, `:feature:voice-search`) must never ship `SARVAM_API_KEY` in `BuildConfig`, resources, or source code. All authenticated requests to Sarvam AI go through `backend/sarvam_proxy/`.
@@ -11,7 +16,7 @@ The proxy reads its configuration from environment variables documented in [back
 
 ```env
 SARVAM_API_KEY=your_sarvam_api_key_here
-SARVAM_BASE_URL=https://api.sarvam.ai
+VOICE_GATEWAY_TOKEN=
 SARVAM_TIMEOUT_SEC=15
 MAX_AUDIO_BYTES=5242880
 ```

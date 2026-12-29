@@ -17,10 +17,12 @@ class RoadHypothesisScorer(
     ): MatchingResult {
         val normRadius = max(poseRadius95M, 1.0)
         val credible = candidates
-            .filter { it.reachableFromPrevious && it.isOneWayCompatible && it.distanceM <= normRadius }
+            .filter { it.reachableFromPrevious != false && it.isOneWayCompatible != false &&
+                poseRadius95M.isFinite() && poseRadius95M >= 0 && it.distanceM in 0.0..normRadius &&
+                it.headingDiffRad?.isFinite() != false }
             .map { c ->
-                val cost = (c.distanceM / normRadius) + headingWeight * abs(c.headingDiffRad)
-                RoadHypothesis(segmentId = c.segmentId, score = cost, isUnmatched = false)
+                val cost = (c.distanceM / normRadius) + headingWeight * (c.headingDiffRad?.let { abs(it) } ?: Math.PI / 2)
+                RoadHypothesis(segmentId = c.segmentId, score = cost, isUnmatched = false, candidate = c)
             }
             .sortedBy { it.score }
 

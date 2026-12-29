@@ -1,5 +1,16 @@
 # 15-State Error-State Covariance Design & Fixture (`android/core/fusion/covariance/`)
 
+## Correction and frame conventions in this working tree
+
+Use 15 errors ordered as ENU position (m), velocity (m/s), right body attitude (rad), accelerometer bias (m/s²) and gyro bias (rad/s), each three-dimensional. Validate every finite variance and absolute symmetry within 1e-10 before averaging roundoff. Normalize by standard deviations for dimensionless LDLᵀ pivots. Zero variance requires zero covariance with every component. Reject negative pivots below −1e-12 and inconsistent residuals on null pivots. Singular PSD priors are legal. Innovation solves require positive pivots.
+
+GnssMeasurementFuser.correct requires a prediction at the observation epoch. The short owner bridge transports P by FPFᵀ with Fpv = Δt I for at most 100 ms, constant velocity and no modeled extra process noise. Reject older observations without an exact buffered prediction. No rewind or replay is claimed. Let H select east and north positions. Approximate independent measurement variance as R = max(1 m, reported accuracy)² I. Android accuracy is a radial statistic. This conservative proxy needs device calibration. For residual v and S = HPHᵀ + R, solve with a two-pivot LDLᵀ factorization. Reject nonfinite results or vᵀS⁻¹v > 9.21. This nominal two-axis threshold assumes Gaussian errors and cannot certify multipath rejection.
+
+Use K = PHᵀS⁻¹ and δ = Kv, including correlated states. The stabilized posterior is (I−KH)P(I−KH)ᵀ + KRKᵀ. Apply the existing first-order right-error reset with δθ and revalidate. Inject via right Hamilton quaternion multiplication and normalization. An isotropic position variance of 4 m² and measurement variance 4 m² give gain 0.5 and posterior 2 m². A 2 m east innovation with east/velocity covariance 2 gives 0.5 m/s velocity correction and reduces velocity variance from 4 to 3.5. The regression checks those numbers.
+
+Rebasing uses the new ENU basis transpose times the old basis in ECEF. Rotate navigation velocity and attitude and transform P using diag(R,R,I,I,I). Body errors and biases retain their frame. Use the coupled rebase overload whenever covariance exists. The equatorial 90° longitude test rotates old east into new up. The unaligned satellite-only gate limits displacement to 60 m/s times elapsed seconds plus three combined standard deviations. It retains full fix variance. It cannot reject every plausible displaced road or correlated fix.
+
+
 **Issue:** `#28` (`[27/70 P1] Propagate and reset the 15-state covariance`)  
 **Requirements:** `FR-007`, `AN-027`, `M3`  
 **Implementation:** [CovarianceModels.kt](../src/main/kotlin/com/aeronavis/core/fusion/covariance/CovarianceModels.kt) · [ErrorStateCovariance.kt](../src/main/kotlin/com/aeronavis/core/fusion/covariance/ErrorStateCovariance.kt)  

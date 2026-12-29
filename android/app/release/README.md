@@ -1,5 +1,12 @@
 # Car MVP release review · #63
 
+## Current working tree · HOLD
+
+The previous candidate record below remains historical. The cc1857a-based working tree built a debug APK and an unsigned release APK. See the [validation record](../../../docs/reports/AERONAVIS_TEST_AND_ACCURACY_VALIDATION.md) for commands and SHA-256. Use `shasum -a 256 -c android/app/release/remediation-inputs.sha256` from the root. The older inputs.sha256 diverges on the app build, guidance limits and privacy notice. This new manifest covers the same ten inputs only. It does not attest to a complete signed build.
+
+On an isolated offline Android 11 ARM emulator, installed pilot-1 then pilot-2. The active synthetic manifest digests were respectively `04eb19e5d985c8a72f1087720ebe31b1909b72998d7b573e584d0bf821f2ae5c` and `88ac095d5f99dea464b2b5534b903d71a82f5f38db4ba4d38cbc1a18e3cb090c`. Stopped the app, moved the disposable pilot-2 search index aside, and reopened offline. Region management reported Ready offline for pilot-1. The three instrumentation tests passed again. The sequence-floor guarantee was exercised by repository tests, not independently queried on the emulator. No signed release was installed. No public rollout, provider traffic or physical validation is authorized by this evidence.
+
+
 **HOLD · 2026-12-28 · keep #70 open.** No release APK or physical journey was available. The offline host regression checks passed after correcting two stale test expectations. Production history compilation remains blocked. Host passes cannot authorize publication.
 
 Review owner @rudraabhishek-collab · assigned reviewer @shahkhushi0307 · **peer review pending**. Attach this record and the replacement evidence to #70. Require an explicit reviewer decision against the same artifact before changing HOLD. Any failed, missing or stale gate keeps the decision on HOLD.

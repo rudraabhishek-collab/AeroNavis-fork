@@ -53,29 +53,27 @@ class SensorTimeline(
             return outputs
         }
 
-        // 3. Per-stream duplicate check (simultaneous ACCEL + GYRO at same time both survive)
+        // Advance with the incoming time even when the heap is full.
+        // Keep keys only while an event is queued or exactly on the watermark.
+        if (sample.measurementTimeNs < (lastEmittedTimeNs ?: Long.MIN_VALUE)) {
+            counters = counters.copy(lateRejectedCount = counters.lateRejectedCount + 1)
+            return outputs
+        }
+        maxObservedTimeNs = maxOf(maxObservedTimeNs, sample.measurementTimeNs)
+        val cutoff = maxObservedTimeNs - maxLatenessNs
+        while (buffer.isNotEmpty() && buffer.peek()!!.measurementTimeNs <= cutoff) emitNext(outputs)
         val key = sample.source to sample.measurementTimeNs
-        if (!seenKeys.add(key)) {
+        if (key in seenKeys) {
             counters = counters.copy(duplicateCount = counters.duplicateCount + 1)
             return outputs
         }
-
-        // 4. Bounded buffer overflow guard
         if (buffer.size >= maxBufferSize) {
             counters = counters.copy(overflowCount = counters.overflowCount + 1)
             return outputs
         }
-
+        seenKeys.add(key)
         buffer.add(sample)
-        if (sample.measurementTimeNs > maxObservedTimeNs) {
-            maxObservedTimeNs = sample.measurementTimeNs
-        }
-
-        // 5. Emit events ready behind the watermark
-        val emitCutoffNs = maxObservedTimeNs - maxLatenessNs
-        while (buffer.isNotEmpty() && buffer.peek()!!.measurementTimeNs <= emitCutoffNs) {
-            emitNext(outputs)
-        }
+        while (buffer.isNotEmpty() && buffer.peek()!!.measurementTimeNs <= cutoff) emitNext(outputs)
         return outputs
     }
 
@@ -90,6 +88,9 @@ class SensorTimeline(
     private fun emitNext(outputs: MutableList<TimelineOutput>) {
         val next = buffer.poll() ?: return
         val prevTime = lastEmittedTimeNs
+        if (prevTime != null && next.measurementTimeNs > prevTime) {
+            for (source in TimelineSource.entries) seenKeys.remove(source to prevTime)
+        }
         if (prevTime != null && next.measurementTimeNs - prevTime > maxGapNs) {
             counters = counters.copy(gapCount = counters.gapCount + 1)
             outputs.add(

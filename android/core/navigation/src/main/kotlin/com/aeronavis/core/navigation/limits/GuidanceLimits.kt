@@ -27,7 +27,7 @@ class GuidanceLimitTable(
         mountValid: Boolean,
         sensorsValid: Boolean
     ): LimitDecision {
-        if (roadsDisagree || !mountValid || !sensorsValid) {
+        if (elapsedFromLastFixNs < 0 || configVersion.isBlank() || roadsDisagree || !mountValid || !sensorsValid) {
             return LimitDecision.PAUSED
         }
         val limitNs = limitFor(key)

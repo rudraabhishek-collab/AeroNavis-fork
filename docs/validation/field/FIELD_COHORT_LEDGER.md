@@ -3,6 +3,16 @@
 **#59 / #176 · PENDING_PHYSICAL_DRIVES**
 No signed physical runs have been entered. No field accuracy or outage qualification is claimed.
 
+## Reserved pilot IDs (no observations)
+
+| Identifier | Scenario | Connectivity | Status |
+|---|---|---|---|
+| PILOT-PENDING-01 | Open sky | Offline | BLOCKED |
+| PILOT-PENDING-02 | Genuine tunnel | Offline | BLOCKED |
+| PILOT-PENDING-03 | Urban fork | Connected | BLOCKED |
+
+These reservations do not count toward the physical run totals. Follow the field protocol with a passenger operator, signed consent, a tested mount, independent reference and a frozen release candidate. Preserve both network modes and the larger cohort requirements below.
+
 ## Coverage required
 
 | Scenario | Network coverage | Observation to confirm |

@@ -18,6 +18,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.aeronavis.storage.history.NavigationSessionEntity
@@ -26,12 +28,12 @@ import org.aeronavis.storage.history.NavigationSessionEntity
  * Formats summary metrics into explicit, non-ambiguous display labels.
  */
 object SummaryTextFormatter {
-    fun formatDistanceKm(meters: Double): String = String.format("%.2f km", meters / 1000.0)
+    fun formatDistanceKm(meters: Double): String = String.format(java.util.Locale.getDefault(), "%.2f km", meters / 1000.0)
 
     fun formatDurationSeconds(ms: Long): String = "${ms / 1000L} s"
 
     fun formatMaxBound(maxBoundM: Double?): String =
-        if (maxBoundM == null) "Unavailable" else String.format("%.1f m", maxBoundM)
+        if (maxBoundM == null) "Unavailable" else String.format(java.util.Locale.getDefault(), "%.1f m", maxBoundM)
 
     fun formatSaveStatus(status: SaveStatusUi?): String = when (status) {
         is SaveStatusUi.Saved -> "Summary saved"
@@ -119,6 +121,7 @@ fun HistorySettingsScreen(
                 )
             }
             Switch(
+                modifier = Modifier.semantics { contentDescription = "Save optional trip summaries" },
                 checked = state.historyEnabled,
                 onCheckedChange = onToggleHistory
             )
@@ -143,7 +146,7 @@ fun HistorySettingsScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
         Text("Offline Notices & Credits", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             NoticeType.entries.forEach { noticeType ->
                 OutlinedButton(onClick = { onSelectNotice(noticeType) }) {
                     Text(noticeType.title)
@@ -190,6 +193,9 @@ private fun SummaryHistoryCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            MetricRow("Started", java.util.Date(summary.startUtcMs).toString())
+            MetricRow("Duration", SummaryTextFormatter.formatDurationSeconds(summary.elapsedMs))
+            MetricRow("End", summary.endReason)
             MetricRow("Mode", summary.mode)
             MetricRow("Total tracked distance", SummaryTextFormatter.formatDistanceKm(summary.trackedM))
             MetricRow("Estimated subset", SummaryTextFormatter.formatDistanceKm(summary.estimatedM))

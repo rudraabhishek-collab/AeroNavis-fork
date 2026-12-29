@@ -23,21 +23,21 @@ class PrivacyAudit {
         var prefs: PrivacyPreferencesEntity? = null
         val rows = mutableListOf<NavigationSessionEntity>()
         var beforeInsert: () -> Unit = {}
-        override fun insertSession(session: NavigationSessionEntity) {
+        override suspend fun insertSession(session: NavigationSessionEntity) {
             beforeInsert()
             rows.add(session)
         }
-        override fun listActiveSessions(nowUtcMs: Long) = rows.filter { it.expiresAtUtcMs > nowUtcMs }
-        override fun deleteSession(sessionId: String) = rows.count { it.sessionId == sessionId }
+        override suspend fun listActiveSessions(nowUtcMs: Long) = rows.filter { it.expiresAtUtcMs > nowUtcMs }
+        override suspend fun deleteSession(sessionId: String) = rows.count { it.sessionId == sessionId }
             .also { rows.removeAll { row -> row.sessionId == sessionId } }
-        override fun deleteAllSessions() = rows.size.also { rows.clear() }
-        override fun purgeExpired(nowUtcMs: Long): Int {
+        override suspend fun deleteAllSessions() = rows.size.also { rows.clear() }
+        override suspend fun purgeExpired(nowUtcMs: Long): Int {
             val count = rows.size
             rows.removeAll { it.expiresAtUtcMs <= nowUtcMs }
             return count - rows.size
         }
-        override fun getPreferences() = prefs
-        override fun upsertPreferences(prefs: PrivacyPreferencesEntity) { this.prefs = prefs }
+        override suspend fun getPreferences() = prefs
+        override suspend fun upsertPreferences(prefs: PrivacyPreferencesEntity) { this.prefs = prefs }
     }
 
     private val metrics = TripStopMetrics(4000, 4_000_000_000, 100.0, 0.0, 0, 0, null, "STOP")
@@ -100,7 +100,7 @@ class PrivacyAudit {
                     trip.stop {}
                     withTimeout(5000) { released.await() }
                 }
-                val completion = SummaryController(repo, clockUtcMs = { 4000L }).completeTrip(capture, metrics)
+                val completion = SummaryController.open(repo, clockUtcMs = { 4000L }).completeTrip(capture, metrics)
                 assertTrue(completion.tripStopped)
                 saved = dao.rows.size
                 assertEquals(if (history) 1 else 0, saved)
@@ -118,12 +118,12 @@ class PrivacyAudit {
         }
     }
 
-    @Test fun saveFailureDoesNotBlockStop() {
+    @Test fun saveFailureDoesNotBlockStop() = kotlinx.coroutines.runBlocking {
         val dao = Memory()
         val repo = TripHistoryRepository(dao)
         repo.setHistoryEnabled(true)
         dao.beforeInsert = { throw IOException("Synthetic storage failure") }
-        val result = SummaryController(repo).completeTrip(repo.beginTrip("CAR",0,0), metrics)
+        val result = SummaryController.open(repo).completeTrip(repo.beginTrip("CAR",0,0), metrics)
         assertTrue(result.tripStopped && result.saveStatus is SaveStatusUi.Failed && dao.rows.isEmpty())
     }
 }

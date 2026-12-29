@@ -56,4 +56,14 @@ class NominalPosePropagatorTest {
         assertEquals(100.0, roundTrip.positionEnu[0], 1e-3)
         assertEquals(50.0, roundTrip.positionEnu[1], 1e-3)
     }
+
+    @Test fun eastBecomesUpAtQuarterTurnOfLongitude() {
+        val state = NominalState(1,EnuOrigin(0.0,0.0,0.0),DoubleArray(3),doubleArrayOf(1.0,0.0,0.0),
+            doubleArrayOf(1.0,0.0,0.0,0.0))
+        val p = com.aeronavis.core.fusion.covariance.CovarianceMatrix15.diagonal(DoubleArray(15) { it+1.0 })
+        val (rotated,cov) = NominalPosePropagator().rebase(state,p,EnuOrigin(0.0,90.0,0.0))
+        assertEquals(1.0,rotated.velocityEnu[2],1e-10)
+        assertEquals(4.0,cov[5,5],1e-10)
+        assertEquals(7.0,cov[6,6],1e-10)
+    }
 }
