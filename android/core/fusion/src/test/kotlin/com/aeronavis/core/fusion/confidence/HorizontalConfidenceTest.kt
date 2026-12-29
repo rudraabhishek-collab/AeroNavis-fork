@@ -33,7 +33,7 @@ class HorizontalConfidenceTest {
     }
 
     @Test
-    fun `isotropic covariance yields exact sqrt(5_991 * sigma2)`() {
+    fun `isotropic covariance yields exact sqrt of 5_991 times sigma2`() {
         val iso = HorizontalCovariance2x2(4.0, 0.0, 0.0, 4.0)
         val res = HorizontalConfidenceCalculator.computeEnclosingRadius(iso) as HorizontalBoundResult.Valid
         assertEquals(kotlin.math.sqrt(5.991 * 4.0), res.rawRadiusM, 1e-6)

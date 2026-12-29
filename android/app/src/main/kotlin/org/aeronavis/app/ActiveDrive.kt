@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import org.aeronavis.app.trip.coordinator.Journey
 import org.aeronavis.driving.DrivingScreen
+import org.aeronavis.app.trip.estimator.ParkedCheck
 
 /** Shared by preview and notification re-entry. The service alone owns the trip. */
 @Composable
@@ -27,6 +28,13 @@ internal fun ActiveDrive(journey: StateFlow<Journey>) {
             "IMU ${health.pairHz} Hz · gaps ${health.gaps} · dropped ${health.drops}" else "IMU unavailable"
         val quality = trips.activeTrip(live.tripId)?.qualityState()
         androidx.compose.material3.Text("Satellite only · ${quality ?: "Waiting"} · $rate")
+        val check = when (motion?.parkedCheck) {
+            ParkedCheck.COLLECTING -> "Checking gyro · remain parked"
+            ParkedCheck.READY -> "Gyro bias estimated for diagnostics only"
+            ParkedCheck.REJECTED -> "Gyro check unavailable · no correction applied"
+            else -> null
+        }
+        if (check != null) androidx.compose.material3.Text(check)
         DrivingScreen(view) { trips.stop(live.tripId) }
     }
 }

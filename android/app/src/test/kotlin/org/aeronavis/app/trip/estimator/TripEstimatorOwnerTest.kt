@@ -3,6 +3,8 @@ package org.aeronavis.app.trip.estimator
 import com.aeronavis.core.fusion.measurements.GnssCandidate
 import com.aeronavis.core.fusion.nominal.EnuOrigin
 import com.aeronavis.core.navigation.quality.FixQualityState
+import com.aeronavis.core.sensors.capture.CapturedImuSample
+import com.aeronavis.core.sensors.capture.ImuSource
 import com.aeronavis.core.sensors.health.HealthEvent
 import com.aeronavis.core.sensors.health.HealthReason
 import com.aeronavis.core.sensors.health.ThermalLevel
@@ -158,6 +160,8 @@ class TripEstimatorOwnerTest {
         val degraded = owner.processEvent(EstimatorEvent.HealthUpdate("trip-sat", "boot-1", 10 * s + 50 * ms, badHealth))
         assertEquals(EstimatorMode.SATELLITE_ONLY, degraded.mode)
         assertTrue(EstimatorReason.THERMAL_OR_HEALTH_INVALID in degraded.reasonCodes)
+        assertFalse(EstimatorReason.HEALTHY_FUSED in degraded.reasonCodes)
+        assertTrue(EstimatorReason.HEALTHY_SATELLITE_ONLY in degraded.reasonCodes)
 
         // IMU event arrives while health invalid — must NOT propagate inertially.
         val posBefore = degraded.positionEnu!!.copyOf()
@@ -189,6 +193,7 @@ class TripEstimatorOwnerTest {
         val spike = owner.processEvent(gnss("trip-guard", "boot-1", 10 * s + 10 * ms, 200.0, 200.0, accM = 2.0))
         assertEquals(1L, owner.counters.rejectedGnss)
         assertTrue(EstimatorReason.MAHALANOBIS_REJECTED in spike.reasonCodes)
+        assertFalse(EstimatorReason.HEALTHY_FUSED in spike.reasonCodes)
         assertTrue(spike.positionEnu!![0] < 5.0)
 
         // Sensor gap resets safely and blocks exact maneuvers
@@ -233,5 +238,116 @@ class TripEstimatorOwnerTest {
         assertFalse(spike.authorizesExactManeuver)
         assertEquals(1.0,spike.positionEnu!![0],0.0)
         assertEquals(2L,owner.counters.rejectedGnss)
+    }
+
+    @Test fun interruptionCountsOnceAndAnUnreliableBurstCannotRestoreCadence() {
+        val owner = TripEstimatorOwner("cadence", origin)
+        val motion = TripMotion(owner, origin)
+        fun pair(i: Int, accuracy: Int = 3) {
+            val t = s + i * 10 * ms
+            for (source in ImuSource.entries) {
+                motion.accept(CapturedImuSample(source, t, t, FloatArray(3), accuracy))
+            }
+        }
+        for (i in 0..30) pair(i)
+        for (i in 61..80) pair(i)
+        assertEquals(1L, motion.health.gaps)
+        assertEquals(100, motion.health.pairHz)
+        for (i in 81..90) pair(i, 0)
+        assertEquals(2L, motion.health.gaps)
+        assertEquals(0, motion.health.pairHz)
+        // Five pairs are still inside the ordering buffer from before the failure.
+        pair(91)
+        assertEquals(0, motion.health.pairHz)
+        for (i in 92..110) pair(i)
+        assertEquals(2L, motion.health.gaps)
+        assertEquals(100, motion.health.pairHz)
+    }
+
+    @Test fun staleSatellitePoseCannotBePublishedAsValidByALaterImuPair() {
+        val owner = TripEstimatorOwner("stale", origin)
+        owner.processEvent(gnss("stale", "boot", s, 0.0, 0.0))
+        val expired = owner.processEvent(imu("stale", "boot", 4*s, yawResolved = false, mountStable = false))
+        assertEquals(FixQualityState.OUTAGE, expired.fixQuality)
+        assertFalse(expired.poseValid)
+        assertFalse(expired.authorizesExactManeuver)
+        assertNull(expired.positionEnu)
+    }
+
+    @Test fun northboundSeedDoesNotTreatForwardSpeedAsSidewaysDrift() {
+        val owner = TripEstimatorOwner("north", origin, alignedAtStart = true)
+        owner.processEvent(gnss("north", "boot", s, 0.0, 0.0))
+        var pose = owner.uiPoseFlow.value
+        repeat(50) { i ->
+            pose = owner.processEvent(imu("north", "boot", s + (i + 1) * 10 * ms))
+        }
+        assertEquals(5.0, pose.velocityEnu!![1], 1e-6)
+        assertEquals(2.5, pose.positionEnu!![1], 1e-6)
+        assertEquals(0.0, pose.positionEnu!![0], 1e-6)
+        assertEquals(50L, owner.counters.nhcApplied)
+    }
+
+    @Test
+    fun alignedMountWaitsForMovingCourseBeforeUsingVehicleConstraints() {
+        val seed = gnss("wait", "boot", s, 0.0, 0.0)
+        for (fix in listOf(seed.candidate.copy(courseRad = null), seed.candidate.copy(speedMps = 0.2))) {
+            val owner = TripEstimatorOwner("wait", origin, alignedAtStart = true)
+            assertEquals(EstimatorMode.SATELLITE_ONLY, owner.processEvent(seed.copy(candidate = fix)).mode)
+            val sample = owner.processEvent(imu("wait", "boot", s + 10 * ms))
+            assertFalse(sample.mode == EstimatorMode.FUSED_CAR)
+            val moving = owner.processEvent(gnss("wait", "boot", 2 * s, 0.0, 5.0))
+            assertEquals(EstimatorMode.FUSED_CAR, moving.mode)
+        }
+    }
+
+    @Test
+    fun parkedCheckUsesOrderedPairsWithoutGrantingVehicleAlignment() {
+        val owner = TripEstimatorOwner("park", origin)
+        val motion = TripMotion(owner, origin, parkedAtNs = s)
+        fun feed(i: Int) {
+            val time = s + i * 10 * ms
+            motion.accept(CapturedImuSample(ImuSource.GYRO, time, time, floatArrayOf(0f, 0f, 0.01f), 3))
+            motion.accept(CapturedImuSample(ImuSource.ACCEL, time, time, floatArrayOf(0f, 0f, 9.80665f), 3))
+        }
+        for (i in 0..490) {
+            feed(i)
+            if (i > 0 && i % 100 == 0) motion.checkHealth(s + i * 10 * ms, ThermalLevel.NONE)
+        }
+        assertEquals(ParkedCheck.COLLECTING, motion.parkedCheck)
+        for (i in 491..520) feed(i)
+        assertEquals(ParkedCheck.READY, motion.parkedCheck)
+        val seed = owner.processEvent(gnss("park", "park", 7 * s, 0.0, 0.0))
+        motion.anchor(seed, 0.0)
+        motion.orientation(7 * s, doubleArrayOf(1.0, 0.0, 0.0, 0.0))
+        for (i in 521..615) feed(i)
+        assertTrue(motion.health.predictions > 0)
+        assertEquals(0.01, motion.diagnosticBiasRadPerSec()!![2], 1e-7)
+        assertEquals(EstimatorMode.SATELLITE_ONLY, owner.uiPoseFlow.value.mode)
+        assertEquals(0L, owner.counters.nhcApplied)
+        val t = 8 * s
+        motion.accept(CapturedImuSample(ImuSource.GYRO, t, t, FloatArray(3), 0))
+        assertEquals(ParkedCheck.REJECTED, motion.parkedCheck)
+        assertNull(motion.diagnosticBiasRadPerSec())
+    }
+
+    @Test
+    fun parkedCheckRequiresFreshConsentAndRejectsMovementOrInterruption() {
+        val owner = TripEstimatorOwner("park", origin)
+        assertEquals(ParkedCheck.OFF, TripMotion(owner, origin).parkedCheck)
+        val moving = TripMotion(owner, origin, s)
+        moving.reportSpeed(2.0)
+        assertEquals(ParkedCheck.REJECTED, moving.parkedCheck)
+        val stale = TripMotion(owner, origin, s)
+        stale.accept(CapturedImuSample(ImuSource.ACCEL, 20 * s, 20 * s, FloatArray(3), 3))
+        assertEquals(ParkedCheck.REJECTED, stale.parkedCheck)
+        val stopped = TripMotion(owner, origin, s)
+        stopped.stop()
+        stopped.accept(CapturedImuSample(ImuSource.GYRO, s, s, FloatArray(3), 3))
+        stopped.checkHealth(2 * s, ThermalLevel.NONE)
+        assertEquals(ParkedCheck.REJECTED, stopped.parkedCheck)
+        assertNull(stopped.status)
+        val stalled = TripMotion(owner, origin, s)
+        stalled.checkHealth(2 * s, ThermalLevel.NONE)
+        assertEquals(ParkedCheck.REJECTED, stalled.parkedCheck)
     }
 }

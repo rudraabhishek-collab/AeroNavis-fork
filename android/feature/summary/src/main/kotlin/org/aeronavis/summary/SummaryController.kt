@@ -49,6 +49,13 @@ class SummaryController private constructor(
         private set
 
     companion object {
+        /** Stop does not depend on reading old sessions or loading bundled notices. */
+        suspend fun finish(
+            repository: TripHistoryRepository,
+            capture: ActiveTripCapture,
+            metrics: TripStopMetrics
+        ): TripCompletionUiState = SummaryController(repository).saveCompletion(capture, metrics)
+
         suspend fun open(repository: TripHistoryRepository, noticeProvider: NoticeProvider = BundledNoticeProvider(),
                          clockUtcMs: () -> Long = { System.currentTimeMillis() }): SummaryController {
             val controller = SummaryController(repository, noticeProvider, clockUtcMs)
@@ -79,6 +86,22 @@ class SummaryController private constructor(
      * Trip stop always succeeds even if storage fails (no silent retry).
      */
     suspend fun completeTrip(capture: ActiveTripCapture, metrics: TripStopMetrics): TripCompletionUiState {
+        val result = saveCompletion(capture, metrics)
+        try {
+            refreshHistory()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A refresh failure cannot undo a committed transaction. Clear stale rows.
+            settingsState = HistorySettingsUiState(deletionFeedback = "History unavailable. Try again.")
+        }
+        return result
+    }
+
+    private suspend fun saveCompletion(
+        capture: ActiveTripCapture,
+        metrics: TripStopMetrics
+    ): TripCompletionUiState {
         val saveResult = repository.stopAndPersist(capture, metrics)
         val saveStatus = when (saveResult) {
             is SaveResult.Saved -> SaveStatusUi.Saved(saveResult.sessionId)
@@ -103,7 +126,6 @@ class SummaryController private constructor(
             endReason = metrics.endReason,
             saveStatus = saveStatus
         )
-        refreshHistory()
         return completionState
     }
 

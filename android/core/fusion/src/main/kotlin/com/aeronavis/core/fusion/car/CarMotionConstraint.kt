@@ -2,6 +2,7 @@ package com.aeronavis.core.fusion.car
 
 import com.aeronavis.core.fusion.covariance.CovarianceMatrix15
 import com.aeronavis.core.fusion.covariance.CovarianceValidationResult
+import com.aeronavis.core.fusion.covariance.ErrorStateCovariance
 import kotlin.math.abs
 
 enum class CarConstraintSkipReason {
@@ -11,6 +12,7 @@ enum class CarConstraintSkipReason {
     HIGH_SLIP_OR_SHARP_TURN,
     ROUGH_ROAD_EXCEEDED,
     UNCERTAIN_REVERSE_TRAVEL,
+    INVALID_GEOMETRY,
     NON_FINITE_INPUT
 }
 
@@ -23,7 +25,16 @@ data class CarConstraintNoiseConfig(
     val moderateRoughnessThreshold: Double = 0.4,
     val maxRoughnessThreshold: Double = 0.8,
     val roughnessInflationFactor: Double = 2.5
-)
+) {
+    init {
+        require(baseLateralSigmaMps.isFinite() && baseLateralSigmaMps > 0)
+        require(baseVerticalSigmaMps.isFinite() && baseVerticalSigmaMps > 0)
+        require(maxTurnYawRateRads.isFinite() && softTurnYawRateRads in 0.0..maxTurnYawRateRads)
+        require(maxRoughnessThreshold.isFinite() && moderateRoughnessThreshold in 0.0..maxRoughnessThreshold)
+        require(turnInflationFactor.isFinite() && turnInflationFactor >= 1)
+        require(roughnessInflationFactor.isFinite() && roughnessInflationFactor >= 1)
+    }
+}
 
 data class CarConstraintGateInput(
     val yawResolved: Boolean,
@@ -36,6 +47,8 @@ data class CarConstraintGateInput(
 
 sealed class CarConstraintResult {
     data class Applied(
+        // Inject this right-error correction once with the matching reset covariance.
+        val errorState: DoubleArray,
         val updatedVelocityEnu: DoubleArray,
         val updatedCovariance: CovarianceMatrix15,
         val vehicleRefVelocityBody: DoubleArray,
@@ -91,6 +104,9 @@ object CarMotionConstraint {
         gate: CarConstraintGateInput,
         config: CarConstraintNoiseConfig = CarConstraintNoiseConfig()
     ): CarConstraintSkipReason {
+        if (gate.angularRateBodyRads.size != 3 || gate.roughRoadScore < 0) {
+            return CarConstraintSkipReason.INVALID_GEOMETRY
+        }
         if (!gate.roughRoadScore.isFinite() || gate.angularRateBodyRads.any { !it.isFinite() }) {
             return CarConstraintSkipReason.NON_FINITE_INPUT
         }
@@ -106,6 +122,19 @@ object CarMotionConstraint {
         return CarConstraintSkipReason.NONE
     }
 
+    private fun isRotation(r: DoubleArray): Boolean {
+        // A rotation has unit orthogonal columns and a positive determinant.
+        // Allow roundoff from single-precision sensor quaternions.
+        if (r.size != 9 || !r.all { it.isFinite() }) return false
+        for (i in 0..2) for (j in i..2) {
+            val dot = (0..2).sumOf { r[3 * it + i] * r[3 * it + j] }
+            val expected = if (i == j) 1.0 else 0.0
+            if (abs(dot - expected) > 1e-5) return false
+        }
+        return r[0] * (r[4]*r[8] - r[5]*r[7]) - r[1] * (r[3]*r[8] - r[5]*r[6]) +
+            r[2] * (r[3]*r[7] - r[4]*r[6]) > 0.0
+    }
+
     fun applySoftCarConstraint(
         velocityEnu: DoubleArray,
         covariance: CovarianceMatrix15,
@@ -119,6 +148,9 @@ object CarMotionConstraint {
             phoneOffsetBodyM.any { !it.isFinite() }
         ) {
             return CarConstraintResult.Skipped(CarConstraintSkipReason.NON_FINITE_INPUT)
+        }
+        if (velocityEnu.size != 3 || phoneOffsetBodyM.size != 3 || !isRotation(rotationBodyToNav3x3)) {
+            return CarConstraintResult.Skipped(CarConstraintSkipReason.INVALID_GEOMETRY)
         }
         val covCheck = covariance.validate()
         if (covCheck is CovarianceValidationResult.Invalid) {
@@ -152,11 +184,19 @@ object CarMotionConstraint {
         val y0 = -vRefBody[1]
         val y1 = -vRefBody[2]
 
-        // H (2x15): rows 1 and 2 of (R_b^n)^T mapped to dv_enu (indices 3..5)
+        // h = R^T v - (omega_measured - bg) x lever. With a right
+        // perturbation the attitude block is [R^T v]x and the bias block is -[lever]x.
+        val vPhone = DoubleArray(3) { axis ->
+            (0..2).sumOf { rotationBodyToNav3x3[3 * it + axis] * velocityEnu[it] }
+        }
+        val attitude = ErrorStateCovariance.skew(vPhone)
+        val lever = ErrorStateCovariance.skew(phoneOffsetBodyM)
         val h = Array(2) { DoubleArray(N) }
-        for (c in 0 until 3) {
-            h[0][3 + c] = rotationBodyToNav3x3[c * 3 + 1]
-            h[1][3 + c] = rotationBodyToNav3x3[c * 3 + 2]
+        for (row in 0..1) for (axis in 0..2) {
+            val component = row + 1
+            h[row][3 + axis] = rotationBodyToNav3x3[3 * axis + component]
+            h[row][6 + axis] = attitude[3 * component + axis]
+            h[row][12 + axis] = -lever[3 * component + axis]
         }
 
         // P * H^T (15x2)
@@ -173,28 +213,21 @@ object CarMotionConstraint {
         val s00 = h[0].indices.sumOf { h[0][it] * pHt[it][0] } + sigmaLat * sigmaLat
         val s01 = h[0].indices.sumOf { h[0][it] * pHt[it][1] }
         val s11 = h[1].indices.sumOf { h[1][it] * pHt[it][1] } + sigmaVert * sigmaVert
-        val detS = s00 * s11 - s01 * s01
-        if (!detS.isFinite() || detS <= 1e-18) {
+        // Solve S K^T = H P using a two-pivot LDL^T factorization.
+        val lower = s01 / s00
+        val pivot = s11 - lower * s01
+        if (!s00.isFinite() || s00 <= 0 || !pivot.isFinite() || pivot <= 0) {
             return CarConstraintResult.Skipped(CarConstraintSkipReason.NON_FINITE_INPUT)
         }
-
-        val invS00 = s11 / detS
-        val invS01 = -s01 / detS
-        val invS11 = s00 / detS
-
-        // K = P * H^T * S^-1 (15x2)
-        val kMat = Array(N) { DoubleArray(2) }
-        for (i in 0 until N) {
-            kMat[i][0] = pHt[i][0] * invS00 + pHt[i][1] * invS01
-            kMat[i][1] = pHt[i][0] * invS01 + pHt[i][1] * invS11
+        val kMat = Array(N) { i ->
+            val vertical = (pHt[i][1] - lower * pHt[i][0]) / pivot
+            doubleArrayOf(pHt[i][0] / s00 - lower * vertical, vertical)
         }
-
-        // Velocity update dv = K[3..5] * y
-        val updatedVel = doubleArrayOf(
-            velocityEnu[0] + kMat[3][0] * y0 + kMat[3][1] * y1,
-            velocityEnu[1] + kMat[4][0] * y0 + kMat[4][1] * y1,
-            velocityEnu[2] + kMat[5][0] * y0 + kMat[5][1] * y1
-        )
+        val dx = DoubleArray(N) { kMat[it][0] * y0 + kMat[it][1] * y1 }
+        val updatedVel = DoubleArray(3) { velocityEnu[it] + dx[3 + it] }
+        if (!dx.all { it.isFinite() } || !updatedVel.all { it.isFinite() }) {
+            return CarConstraintResult.Skipped(CarConstraintSkipReason.NON_FINITE_INPUT)
+        }
 
         // Joseph-form covariance update: (I - K H) P (I - K H)^T + K R K^T
         val iMinusKH = DoubleArray(N * N)
@@ -223,12 +256,15 @@ object CarMotionConstraint {
             }
         }
 
-        val validated = CovarianceMatrix15(updatedCovArr).symmetrized().validate()
+        val validated = ErrorStateCovariance.resetAfterInjection(
+            CovarianceMatrix15(updatedCovArr).symmetrized(), dx.copyOfRange(6, 9)
+        )
         if (validated is CovarianceValidationResult.Invalid) {
             return CarConstraintResult.Skipped(CarConstraintSkipReason.NON_FINITE_INPUT)
         }
 
         return CarConstraintResult.Applied(
+            errorState = dx,
             updatedVelocityEnu = updatedVel,
             updatedCovariance = (validated as CovarianceValidationResult.Valid).matrix,
             vehicleRefVelocityBody = vRefBody,

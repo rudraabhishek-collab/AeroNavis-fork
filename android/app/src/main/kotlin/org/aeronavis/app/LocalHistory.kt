@@ -53,7 +53,7 @@ internal object LocalHistory {
         io.launch {
             try {
                 val start = capture.start.await()
-                val result = open(capture.app).completeTrip(start,metrics)
+                val result = SummaryController.finish(repository(capture.app), start, metrics)
                 withContext(Dispatchers.Main) {
                     if (latest == capture.id) completion.value = result
                 }
@@ -90,9 +90,12 @@ internal fun historyPanel(): Boolean {
                 val c = controller ?: LocalHistory.open(app).also { controller = it }
                 action(c)
                 settings = c.settingsState
+                unavailable = false
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
+                controller = null
+                settings = null
                 unavailable = true
             } finally {
                 lock.unlock()
@@ -105,7 +108,11 @@ internal fun historyPanel(): Boolean {
         Column(Modifier.safeDrawingPadding()) {
             if (show || failed) TextButton(onClick = ::close) { Text("Back") }
             when {
-                failed || unavailable -> Text("Trip history unavailable. Check device storage.")
+                failed -> Text("Trip ended. Summary unavailable. Check device storage.")
+                unavailable -> {
+                    Text("Trip history unavailable. Check device storage.")
+                    TextButton(onClick = { update { it.refreshHistory() } }) { Text("Retry loading history") }
+                }
                 show -> settings?.let { state ->
                     HistorySettingsScreen(state, { update { c -> c.setHistoryEnabled(it) } },
                         { update { it.deleteAllHistory() } }, { id -> update { it.deleteSummary(id) } },

@@ -51,6 +51,8 @@ class TripEstimatorOwner(
     private var healthTrackingInvalid = false
     private var mountStable = alignedAtStart
     private var yawResolved = alignedAtStart
+    // Vehicle-to-ENU heading and phone-to-vehicle mounting are separate requirements.
+    private var headingInitialized = false
     private var latestReasons = linkedSetOf(EstimatorReason.NO_GNSS_FIX)
 
     var counters = EstimatorCounters()
@@ -78,6 +80,16 @@ class TripEstimatorOwner(
     @Synchronized
     fun observe(candidate: com.aeronavis.core.fusion.measurements.GnssCandidate, now: () -> Long): PublishedPose =
         processEvent(EstimatorEvent.GnssFix(sessionId, sessionId, now(), candidate))
+
+    /** Expire the published pose even when both sensor streams stop. */
+    @Synchronized
+    fun tick(nowNs: Long) {
+        if (qualityMachine.tick(nowNs).state == FixQualityState.OUTAGE &&
+            uiFlow.value.fixQuality != FixQualityState.OUTAGE
+        ) {
+            publish(nowNs, EstimatorMode.PAUSED_UNSAFE, poseValid = false, boundM = null)
+        }
+    }
 
     @Synchronized
     fun processEvent(event: EstimatorEvent): PublishedPose {
@@ -129,6 +141,7 @@ class TripEstimatorOwner(
         counters = counters.copy(consumedHealth = counters.consumedHealth + 1)
         healthTrackingInvalid = event.event.trackingInvalid
         if (healthTrackingInvalid) {
+            headingInitialized = false
             latestReasons.add(EstimatorReason.THERMAL_OR_HEALTH_INVALID)
             latestReasons.add(EstimatorReason.IMU_UNAVAILABLE_OR_UNRELIABLE)
         } else {
@@ -143,7 +156,7 @@ class TripEstimatorOwner(
             healthTrackingInvalid && qualityMachine.currentStatus().state == FixQualityState.GOOD ->
                 EstimatorMode.SATELLITE_ONLY
             healthTrackingInvalid -> EstimatorMode.PAUSED_UNSAFE
-            mountStable && yawResolved -> EstimatorMode.FUSED_CAR
+            mountStable && yawResolved && headingInitialized -> EstimatorMode.FUSED_CAR
             else -> EstimatorMode.SATELLITE_ONLY
         }
         val poseValid = state != null && mode != EstimatorMode.PAUSED_UNSAFE && mode != EstimatorMode.RESET_REQUIRED
@@ -157,6 +170,7 @@ class TripEstimatorOwner(
         mountStable = event.mountStable
         yawResolved = event.yawResolved
         if (lost || !mountStable || !yawResolved) {
+            headingInitialized = false
             counters = counters.copy(mountLossEvents = counters.mountLossEvents + 1)
             latestReasons.add(EstimatorReason.MOUNT_OR_ALIGNMENT_LOST)
         } else {
@@ -169,7 +183,7 @@ class TripEstimatorOwner(
                 if (qualityMachine.currentStatus().state == FixQualityState.GOOD) EstimatorMode.SATELLITE_ONLY
                 else EstimatorMode.PAUSED_UNSAFE
             }
-            healthTrackingInvalid -> EstimatorMode.SATELLITE_ONLY
+            healthTrackingInvalid || !headingInitialized -> EstimatorMode.SATELLITE_ONLY
             else -> EstimatorMode.FUSED_CAR
         }
         val poseValid = state != null && mode != EstimatorMode.PAUSED_UNSAFE && mode != EstimatorMode.RESET_REQUIRED
@@ -178,7 +192,7 @@ class TripEstimatorOwner(
     }
 
     private fun handleImu(event: EstimatorEvent.ImuPair): PublishedPose {
-        if (event.accelMps2.size < 3 || event.gyroRadPerSec.size < 3 ||
+        if (event.accelMps2.size != 3 || event.gyroRadPerSec.size != 3 ||
             event.accelMps2.any { !it.isFinite() } || event.gyroRadPerSec.any { !it.isFinite() }
         ) {
             resetFilterState(EstimatorReason.NON_FINITE_GUARD)
@@ -189,11 +203,12 @@ class TripEstimatorOwner(
         val state = nominalState
         // Do not propagate inertially without GNSS seed, healthy IMU, or stable alignment.
         val alignmentOk = mountStable && yawResolved && event.mountStable && event.yawResolved
+        if (!alignmentOk) headingInitialized = false
         if (!alignmentOk && (mountStable && yawResolved)) {
             counters = counters.copy(mountLossEvents = counters.mountLossEvents + 1)
             latestReasons.add(EstimatorReason.MOUNT_OR_ALIGNMENT_LOST)
         }
-        if (state == null || healthTrackingInvalid || !alignmentOk) {
+        if (state == null || healthTrackingInvalid || !alignmentOk || !headingInitialized) {
             counters = counters.copy(consumedImu = counters.consumedImu + 1)
             val mode = when {
                 state == null -> EstimatorMode.UNINITIALIZED
@@ -224,11 +239,14 @@ class TripEstimatorOwner(
         }
 
         val rot3x3 = quaternionToRotationMatrix(propagated.quaternionWxyz)
+        // Linearize about the same debiased inputs as the nominal integrator.
+        val force = DoubleArray(3) { event.accelMps2[it] - state.accelBiasMps2[it] }
+        val omega = DoubleArray(3) { event.gyroRadPerSec[it] - state.gyroBiasRadPerSec[it] }
         val covResult = ErrorStateCovariance.propagate(
             covariance = covariance,
             rotationBodyToNav3x3 = rot3x3,
-            specificForceBody = event.accelMps2,
-            angularRateBody = event.gyroRadPerSec,
+            specificForceBody = force,
+            angularRateBody = omega,
             dtSeconds = dtNs / 1e9
         )
         if (covResult is CovarianceValidationResult.Invalid) {
@@ -240,7 +258,7 @@ class TripEstimatorOwner(
             return publish(event.measurementTimeNs, EstimatorMode.PAUSED_UNSAFE, poseValid = false, boundM = null)
         }
         var nextCov = (covResult as CovarianceValidationResult.Valid).matrix
-        var nextVel = propagated.velocityEnu
+        var corrected = propagated
 
         // Conditional Car NHC: apply strictly when mount & alignment are valid.
         val gate = CarConstraintGateInput(
@@ -249,10 +267,10 @@ class TripEstimatorOwner(
             slipDetected = event.slipDetected,
             reverseUncertain = event.reverseUncertain,
             roughRoadScore = event.roughRoadScore,
-            angularRateBodyRads = event.gyroRadPerSec
+            angularRateBodyRads = omega
         )
         val nhcResult = CarMotionConstraint.applySoftCarConstraint(
-            velocityEnu = nextVel,
+            velocityEnu = propagated.velocityEnu,
             covariance = nextCov,
             rotationBodyToNav3x3 = rot3x3,
             phoneOffsetBodyM = event.phoneOffsetBodyM,
@@ -260,7 +278,7 @@ class TripEstimatorOwner(
         )
         when (nhcResult) {
             is CarConstraintResult.Applied -> {
-                nextVel = nhcResult.updatedVelocityEnu
+                corrected = propagator.inject(propagated, nhcResult.errorState)
                 nextCov = nhcResult.updatedCovariance
                 counters = counters.copy(nhcApplied = counters.nhcApplied + 1)
                 latestReasons.add(EstimatorReason.NHC_APPLIED)
@@ -273,23 +291,15 @@ class TripEstimatorOwner(
             }
         }
 
-        nominalState = propagated.copy(velocityEnu = nextVel)
+        nominalState = corrected
         covariance = nextCov
         latestReasons.remove(EstimatorReason.NO_GNSS_FIX)
         latestReasons.remove(EstimatorReason.SENSOR_GAP)
         latestReasons.remove(EstimatorReason.BOOT_EPOCH_RESET)
         qualityMachine.tick(event.measurementTimeNs)
 
-        val mode = if (mountStable && yawResolved && event.mountStable && event.yawResolved) {
-            latestReasons.add(EstimatorReason.HEALTHY_FUSED)
-            EstimatorMode.FUSED_CAR
-        } else {
-            latestReasons.add(EstimatorReason.MOUNT_OR_ALIGNMENT_LOST)
-            if (qualityMachine.currentStatus().state == FixQualityState.GOOD) EstimatorMode.SATELLITE_ONLY
-            else EstimatorMode.PAUSED_UNSAFE
-        }
-        val poseValid = mode == EstimatorMode.FUSED_CAR || mode == EstimatorMode.SATELLITE_ONLY
-        return publish(event.measurementTimeNs, mode, poseValid, if (poseValid) computeBoundM() else null)
+        // Only aligned, healthy samples reach propagation.
+        return publish(event.measurementTimeNs, EstimatorMode.FUSED_CAR, poseValid = true, boundM = computeBoundM())
     }
 
     private fun handleGnss(event: EstimatorEvent.GnssFix): PublishedPose {
@@ -297,7 +307,7 @@ class TripEstimatorOwner(
         counters = counters.copy(consumedGnss = counters.consumedGnss + 1)
         val existing = nominalState
         val t = c.observationTimeNs
-        val satellite = healthTrackingInvalid || !mountStable || !yawResolved
+        val satellite = healthTrackingInvalid || !mountStable || !yawResolved || !headingInitialized
         fun reject(): PublishedPose {
             counters = counters.copy(rejectedGnss = counters.rejectedGnss + 1)
             latestReasons.add(EstimatorReason.MAHALANOBIS_REJECTED)
@@ -319,7 +329,12 @@ class TripEstimatorOwner(
             val sigma = c.horizAccuracyM.coerceAtLeast(1.0)
             val speed = c.speedMps
             val course = c.courseRad
-            val seededVel = if (speed != null && speed >= 1.5 && course != null && speed.isFinite() && course.isFinite()) {
+            val halfYaw = if (speed != null && speed >= 1.5 && course != null) {
+                // Clockwise from north to counterclockwise from east, level vehicle FLU.
+                (Math.PI / 2 - course) / 2
+            } else null
+            headingInitialized = halfYaw != null && mountStable && yawResolved && !healthTrackingInvalid
+            val seededVel = if (speed != null && halfYaw != null && course != null) {
                 doubleArrayOf(speed * kotlin.math.sin(course), speed * kotlin.math.cos(course), 0.0)
             } else {
                 doubleArrayOf(0.0, 0.0, 0.0)
@@ -329,7 +344,9 @@ class TripEstimatorOwner(
                 origin = origin,
                 positionEnu = doubleArrayOf(c.posEnu[0], c.posEnu[1], existing?.positionEnu?.getOrNull(2) ?: 0.0),
                 velocityEnu = seededVel,
-                quaternionWxyz = existing?.quaternionWxyz ?: doubleArrayOf(1.0, 0.0, 0.0, 0.0)
+                quaternionWxyz = if (headingInitialized && halfYaw != null) {
+                    doubleArrayOf(kotlin.math.cos(halfYaw), 0.0, 0.0, kotlin.math.sin(halfYaw))
+                } else doubleArrayOf(1.0, 0.0, 0.0, 0.0)
             )
             val varH = sigma * sigma
             covariance = defaultCovariance(varH, varH)
@@ -339,13 +356,7 @@ class TripEstimatorOwner(
             latestReasons.remove(EstimatorReason.BOOT_EPOCH_RESET)
             latestReasons.remove(EstimatorReason.SENSOR_GAP)
             latestReasons.remove(EstimatorReason.MAHALANOBIS_REJECTED)
-            val satMode = if (healthTrackingInvalid || !mountStable || !yawResolved) {
-                latestReasons.add(EstimatorReason.HEALTHY_SATELLITE_ONLY)
-                EstimatorMode.SATELLITE_ONLY
-            } else {
-                latestReasons.add(EstimatorReason.HEALTHY_FUSED)
-                EstimatorMode.FUSED_CAR
-            }
+            val satMode = if (headingInitialized) EstimatorMode.FUSED_CAR else EstimatorMode.SATELLITE_ONLY
             val boundM = computeBoundM() ?: sqrt(HorizontalConfidenceCalculator.CHI_SQUARE_95_2DOF * varH)
             return publish(event.measurementTimeNs, satMode, poseValid = true, boundM = boundM)
         }
@@ -373,7 +384,6 @@ class TripEstimatorOwner(
             covariance = posterior
             counters = counters.copy(acceptedGnss = counters.acceptedGnss + 1)
             latestReasons.remove(EstimatorReason.MAHALANOBIS_REJECTED)
-            latestReasons.add(EstimatorReason.HEALTHY_FUSED)
         } else {
             counters = counters.copy(rejectedGnss = counters.rejectedGnss + 1)
             latestReasons.add(EstimatorReason.MAHALANOBIS_REJECTED)
@@ -391,6 +401,7 @@ class TripEstimatorOwner(
 
     private fun resetFilterState(reason: EstimatorReason) {
         nominalState = null
+        headingInitialized = false
         lastObservationNs = -1L
         covariance = defaultCovariance()
         qualityMachine = GnssQualityStateMachine()
@@ -419,8 +430,24 @@ class TripEstimatorOwner(
             resetFilterState(EstimatorReason.NON_FINITE_GUARD)
             counters = counters.copy(nonFiniteResets = counters.nonFiniteResets + 1)
         }
-        val finalValid = poseValid && finiteOk && state != null
+        // A non-GNSS callback may itself cross the outage boundary. A satellite
+        // state has no new position evidence even when that callback is fresh.
+        val expired = quality == FixQualityState.OUTAGE && mode != EstimatorMode.FUSED_CAR
+        val finalValid = poseValid && finiteOk && state != null && !expired
+        // Health is a property of this publication. Never carry it across a
+        // rejected fix, an outage or a transition to satellite-only tracking.
+        if (mode != EstimatorMode.FUSED_CAR || !finalValid) {
+            latestReasons.remove(EstimatorReason.NHC_APPLIED)
+            latestReasons.remove(EstimatorReason.NHC_SKIPPED)
+        }
         val reasons = latestReasons.toMutableSet()
+        if (finalValid && quality == FixQualityState.GOOD && EstimatorReason.MAHALANOBIS_REJECTED !in reasons) {
+            when (mode) {
+                EstimatorMode.FUSED_CAR -> reasons.add(EstimatorReason.HEALTHY_FUSED)
+                EstimatorMode.SATELLITE_ONLY -> reasons.add(EstimatorReason.HEALTHY_SATELLITE_ONLY)
+                else -> Unit
+            }
+        }
         if (!optionalAssistanceEnabled) reasons.add(EstimatorReason.ASSISTANCE_DISABLED)
         val authorizesManeuver = finalValid &&
             boundM != null &&
@@ -432,7 +459,7 @@ class TripEstimatorOwner(
             sessionId = sessionId,
             bootEpoch = currentBootEpoch.orEmpty(),
             timestampNs = timestampNs,
-            mode = if (finiteOk) mode else EstimatorMode.PAUSED_UNSAFE,
+            mode = if (finiteOk && !expired) mode else EstimatorMode.PAUSED_UNSAFE,
             poseValid = finalValid,
             authorizesExactManeuver = authorizesManeuver,
             positionEnu = if (finalValid) state!!.positionEnu.copyOf() else null,

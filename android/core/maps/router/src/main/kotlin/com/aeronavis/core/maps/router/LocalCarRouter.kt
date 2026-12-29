@@ -8,11 +8,39 @@ import java.util.concurrent.ConcurrentHashMap
  * atomic request-ID cancellation so obsolete routes never reach the active trip.
  */
 class LocalCarRouter(
-    private val nodes: Set<String>,
+    nodes: Set<String>,
     edges: List<GraphEdge>,
-    private val bannedTurns: Set<Pair<String, String>> = emptySet() // banned (prev->curr, curr->next) via "prev->curr->next" or edge pair
+    bannedTurns: Set<Pair<String, String>> = emptySet() // banned (prev->curr, curr->next) via "prev->curr->next" or edge pair
 ) {
-    private val adj: Map<String, List<GraphEdge>> = edges.onEach { require(it.from in nodes && it.to in nodes && it.distanceM.isFinite() && it.distanceM >= 0) }.filter { it.carAllowed }.groupBy { it.from }
+    private val nodes = nodes.toSet()
+    private val bannedTurns = bannedTurns.toSet()
+    private val adj = edges.onEach {
+        require(it.from in nodes && it.to in nodes && it.distanceM.isFinite() && it.distanceM >= 0)
+    }.filter { it.carAllowed }.groupBy { it.from }
+
+    private fun forbidden(previous: String, via: String, next: String) =
+        ("$previous->$via" to "$via->$next") in bannedTurns
+
+    /** Check the worker reply against this graph, including parallel edge costs. */
+    fun accepts(request: RouteRequest, result: RouteResult): Boolean {
+        val path = result.geometryNodes
+        if (result.status != RouteStatus.SUCCESS || result.tripId != request.tripId ||
+            result.regionVersion != request.regionVersion || result.requestId != request.requestId ||
+            path.firstOrNull() != request.startNode || path.lastOrNull() != request.endNode ||
+            request.startNode !in nodes || path.size != result.maneuvers.size + 1 ||
+            !result.totalDistanceM.isFinite()) return false
+
+        var distance = 0.0
+        for ((i, step) in result.maneuvers.withIndex()) {
+            if (step.fromNode != path[i] || step.toNode != path[i + 1] || step.instruction.isBlank()) return false
+            if (i > 0 && forbidden(path[i - 1], path[i], path[i + 1])) return false
+            if (adj[path[i]].orEmpty().none { it.to == step.toNode && it.distanceM == step.distanceM }) return false
+            distance += step.distanceM
+        }
+        // The local router accumulates these same doubles in traversal order.
+        return distance == result.totalDistanceM
+    }
+
     private val latestRequestByTrip = ConcurrentHashMap<String, Long>()
 
     fun submitRequest(request: RouteRequest): RouteResult {
@@ -44,7 +72,7 @@ class LocalCarRouter(
             }
             for (edge in adj[u.node].orEmpty()) {
                 val incoming = u.via
-                if (incoming != null && ("${incoming.from}->${u.node}" to "${edge.from}->${edge.to}") in bannedTurns) continue
+                if (incoming != null && forbidden(incoming.from, u.node, edge.to)) continue
                 val next = Arrival(edge.to, edge)
                 val cost = d + edge.distanceM
                 if (cost < (dist[next] ?: Double.POSITIVE_INFINITY)) {

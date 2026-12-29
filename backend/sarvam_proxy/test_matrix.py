@@ -44,15 +44,24 @@ class MatrixTests(unittest.IsolatedAsyncioTestCase):
             code = self.code
             if request.url.path == "/translate":
                 payload = json.loads(request.content)
-                self.assertEqual(payload["source_language_code"], "hi-IN" if code == "en-IN" else "en-IN")
+                self.assertEqual(
+                    payload["source_language_code"], "hi-IN" if code == "en-IN" else "en-IN"
+                )
                 self.assertEqual(payload["target_language_code"], code)
                 self.assertEqual(payload["model"], "mayura:v1")
                 return httpx.Response(200, json={"translated_text": "fixture phrase"})
             if request.url.path == "/text-to-speech":
-                self.assertEqual(json.loads(request.content), {
-                    "text": "fixture phrase", "language_code": code, "model": "bulbul:v4-flash",
-                    "speaker": self.speaker, "speech_sample_rate": 16000, "output_audio_codec": "wav",
-                })
+                self.assertEqual(
+                    json.loads(request.content),
+                    {
+                        "text": "fixture phrase",
+                        "language_code": code,
+                        "model": "bulbul:v4-flash",
+                        "speaker": self.speaker,
+                        "speech_sample_rate": 16000,
+                        "output_audio_codec": "wav",
+                    },
+                )
                 return httpx.Response(200, json={"audios": [self.clip]})
             self.assertEqual(request.url.path, "/speech-to-text")
             for field, value in (("language_code", code), ("model", "saaras:v4")):
@@ -63,39 +72,93 @@ class MatrixTests(unittest.IsolatedAsyncioTestCase):
 
         self.audio = base64.b64decode(self.clip)
         self.enterContext(patch.object(proxy, "_get_api_key", return_value="fixture"))
-        self.enterContext(patch.object(proxy, "_upstream_client",
-                                       lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake))))
-        self.client = await self.enterAsyncContext(httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=proxy.app), base_url="https://local.invalid", headers={"Authorization": "Bearer " + "x"*32}
-        ))
+        self.enterContext(
+            patch.object(
+                proxy,
+                "_upstream_client",
+                lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake)),
+            )
+        )
+        self.client = await self.enterAsyncContext(
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=proxy.app),
+                base_url="https://local.invalid",
+                headers={"Authorization": "Bearer " + "x" * 32},
+            )
+        )
 
     async def test_missing_secrets_and_bad_replies(self):
         with patch.dict("os.environ", {"VOICE_GATEWAY_TOKEN": ""}):
-            self.assertEqual((await self.client.post("/api/v1/voice/translate",json={})).status_code,503)
-        with patch.object(proxy, "_upstream_client", lambda: httpx.AsyncClient(
-                transport=httpx.MockTransport(lambda request: httpx.Response(200,json={"audios":["invalid"]})))):
-            voice = await self.client.post("/api/v1/voice/synthesize",json={"text":"test","target_language_code":"hi-IN"})
-            self.assertEqual(voice.status_code,502)
-            transcript = await self.client.post("/api/v1/voice/transcribe",files={"file":("query.wav",self.audio,"audio/wav")})
-            self.assertEqual(transcript.status_code,502)
+            self.assertEqual(
+                (await self.client.post("/api/v1/voice/translate", json={})).status_code, 503
+            )
+        with patch.object(
+            proxy,
+            "_upstream_client",
+            lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(200, json={"audios": ["invalid"]})
+                )
+            ),
+        ):
+            voice = await self.client.post(
+                "/api/v1/voice/synthesize", json={"text": "test", "target_language_code": "hi-IN"}
+            )
+            self.assertEqual(voice.status_code, 502)
+            transcript = await self.client.post(
+                "/api/v1/voice/transcribe", files={"file": ("query.wav", self.audio, "audio/wav")}
+            )
+            self.assertEqual(transcript.status_code, 502)
 
     async def test_admission_and_upstream_failures(self):
         url = "/api/v1/voice/translate"
         payload = {"text": "sample", "target_language_code": "hi-IN"}
-        denied = await self.client.post(url,json=payload,headers={"Authorization":"invalid"})
-        self.assertEqual(denied.status_code,401)
+        denied = await self.client.post(url, json=payload, headers={"Authorization": "invalid"})
+        self.assertEqual(denied.status_code, 401)
         with patch.object(proxy, "CALLS_PER_MINUTE", 0):
-            self.assertEqual((await self.client.post(url,json=payload)).status_code,429)
+            self.assertEqual((await self.client.post(url, json=payload)).status_code, 429)
+
         def timeout(request):
             raise httpx.ReadTimeout("private upstream message")
-        for handler, expected in [(timeout,504), (lambda r: httpx.Response(200,json={}),502),
-                                  (lambda r: httpx.Response(200,content=b"private"),502),
-                                  (lambda r: httpx.Response(403,content=b"private"),502)]:
-            with patch.object(proxy,"_upstream_client",lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))):
-                reply = await self.client.post(url,json=payload)
-                self.assertEqual(reply.status_code,expected)
-                self.assertNotIn("private",reply.text)
+
+        for handler, expected in [
+            (timeout, 504),
+            (lambda r: httpx.Response(200, json={}), 502),
+            (lambda r: httpx.Response(200, content=b"private"), 502),
+            (lambda r: httpx.Response(403, content=b"private"), 502),
+        ]:
+            with patch.object(
+                proxy,
+                "_upstream_client",
+                lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            ):
+                reply = await self.client.post(url, json=payload)
+                self.assertEqual(reply.status_code, expected)
+                self.assertNotIn("private", reply.text)
         self.assertFalse(self.calls)
+
+    async def test_rejects_oversized_stream_before_reading_tail(self):
+        consumed = []
+
+        class Stream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                for index in range(5):
+                    consumed.append(index)
+                    yield b"x" * 1_000_000
+
+        def upstream(request):
+            return httpx.Response(200, stream=Stream())
+
+        with patch.object(
+            proxy,
+            "_upstream_client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
+        ):
+            reply = await self.client.post(
+                "/api/v1/voice/translate", json={"text": "turn", "target_language_code": "hi-IN"}
+            )
+        self.assertEqual(reply.status_code, 502)
+        self.assertEqual(consumed, [0, 1, 2, 3])
 
     async def test_catalog_matches_both_android_enums(self):
         self.assertEqual(set(CODES), set(SUPPORTED_LANGUAGES))
@@ -103,8 +166,10 @@ class MatrixTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(catalog), 11)
         self.assertEqual({entry["default_speaker"] for entry in catalog}, {self.speaker})
         root = Path(__file__).resolve().parents[2] / "android"
-        for path in ("core/voice/src/main/kotlin/com/aeronavis/core/voice/VoiceModels.kt",
-                     "feature/voice-search/src/main/kotlin/org/aeronavis/voicesearch/VoiceSearchModels.kt"):
+        for path in (
+            "core/voice/src/main/kotlin/com/aeronavis/core/voice/VoiceModels.kt",
+            "feature/voice-search/src/main/kotlin/org/aeronavis/voicesearch/VoiceSearchModels.kt",
+        ):
             entries = re.findall(r'[A-Z]+_IN\("([a-z]+-IN)", "([^"]+)"\)', (root / path).read_text())
             self.assertCountEqual(entries, [(row["code"], row["name"]) for row in catalog])
 
@@ -118,23 +183,39 @@ class MatrixTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, ["/translate", "/text-to-speech", "/speech-to-text"] * 11)
 
     async def test_speaker_override_and_legacy_name(self):
-        for requested, expected in (("shubh", "shubh_enhi_ads"), ("simran_en_customer", "simran_en_customer")):
+        for requested, expected in (
+            ("shubh", "shubh_enhi_ads"),
+            ("simran_en_customer", "simran_en_customer"),
+        ):
             self.speaker = expected
-            response = await self.client.post("/api/v1/voice/synthesize", json={
-                "text": "fixture phrase", "target_language_code": self.code, "speaker": requested,
-            })
+            response = await self.client.post(
+                "/api/v1/voice/synthesize",
+                json={
+                    "text": "fixture phrase",
+                    "target_language_code": self.code,
+                    "speaker": requested,
+                },
+            )
             self.assertEqual(response.json()["speaker"], expected)
 
     async def test_invalid_inputs_do_not_reach_upstream(self):
         for path, data in [
-            ("translate", {"text": "sample", "source_language_code": "zz-IN", "target_language_code": "en-IN"}),
+            (
+                "translate",
+                {"text": "sample", "source_language_code": "zz-IN", "target_language_code": "en-IN"},
+            ),
             ("synthesize", {"text": "sample", "target_language_code": "or-IN"}),
         ]:
             response = await self.client.post("/api/v1/voice/" + path, json=data)
             self.assertEqual(response.status_code, 400)
-        for mime, data, status in [("audio/wav", b"", 400), ("text/plain", b"sample", 415),
-                                   ("audio/wav", b"x" * (proxy.MAX_AUDIO_BYTES + 1), 413)]:
-            response = await self.client.post("/api/v1/voice/transcribe", files={"file": ("clip", data, mime)})
+        for mime, data, status in [
+            ("audio/wav", b"", 400),
+            ("text/plain", b"sample", 415),
+            ("audio/wav", b"x" * (proxy.MAX_AUDIO_BYTES + 1), 413),
+        ]:
+            response = await self.client.post(
+                "/api/v1/voice/transcribe", files={"file": ("clip", data, mime)}
+            )
             self.assertEqual(response.status_code, status)
         self.assertFalse(self.calls)
 
@@ -150,7 +231,14 @@ class MatrixTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(mime=mime):
                 self.mime = mime
                 self.audio = encode(base64.b64decode(self.clip), ext, codec)
-                self.assertTrue(self.audio.startswith({
-                    "wav": b"RIFF", "mp3": b"ID3", "ogg": b"OggS", "webm": b"\x1aE\xdf\xa3",
-                }[ext]))
+                self.assertTrue(
+                    self.audio.startswith(
+                        {
+                            "wav": b"RIFF",
+                            "mp3": b"ID3",
+                            "ogg": b"OggS",
+                            "webm": b"\x1aE\xdf\xa3",
+                        }[ext]
+                    )
+                )
                 await transcribe(self.client, self.code, self.audio, "fixture phrase", mime, ext)

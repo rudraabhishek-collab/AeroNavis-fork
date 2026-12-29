@@ -12,8 +12,17 @@ class RestAlignmentEstimator(
     private val minWindowDurationNs: Long = 5_000_000_000L,
     private val minSampleCount: Int = 400,
     private val maxAccelVarianceMps2Sq: Double = 0.05,
-    private val maxGyroVarianceRadPerSecSq: Double = 0.0005
+    private val maxGyroVarianceRadPerSecSq: Double = 0.0005,
+    // Provisional parked-rate ceiling, matching the straight-motion yaw threshold.
+    private val maxMeanGyroRadPerSec: Double = 0.05
 ) {
+    init {
+        require(minSampleCount >= 2 && minWindowDurationNs > 0)
+        require(maxMeanGyroRadPerSec.isFinite() && maxMeanGyroRadPerSec > 0)
+        require(maxAccelVarianceMps2Sq.isFinite() && maxAccelVarianceMps2Sq >= 0)
+        require(maxGyroVarianceRadPerSecSq.isFinite() && maxGyroVarianceRadPerSecSq >= 0)
+    }
+
     fun estimate(
         samples: List<RestImuSample>,
         driverConfirmedParked: Boolean
@@ -32,6 +41,23 @@ class RestAlignmentEstimator(
                 sampleCount = samples.size,
                 rejectionReason = "Insufficient samples (${samples.size} < $minSampleCount)"
             )
+        }
+
+        var previous = -1L
+        for (sample in samples) {
+            val t = sample.measurementTimeNs
+            // Match SensorTimeline's 100 ms discontinuity boundary.
+            if (t <= previous || (previous >= 0 && t - previous > 100_000_000L) ||
+                sample.accelMps2.size != 3 || sample.gyroRadPerSec.size != 3 ||
+                !sample.accelMps2.all { it.isFinite() } || !sample.gyroRadPerSec.all { it.isFinite() }
+            ) {
+                return RestCalibrationResult(
+                    status = RestCalibrationStatus.REJECTED_INCOMPLETE_WINDOW,
+                    sampleCount = samples.size,
+                    rejectionReason = "Invalid or discontinuous IMU window"
+                )
+            }
+            previous = t
         }
 
         val durationNs = samples.last().measurementTimeNs - samples.first().measurementTimeNs
@@ -70,7 +96,8 @@ class RestAlignmentEstimator(
         val maxAccelVar = accelVar.maxOf { it / n }
         val maxGyroVar = gyroVar.maxOf { it / n }
 
-        if (maxAccelVar > maxAccelVarianceMps2Sq || maxGyroVar > maxGyroVarianceRadPerSecSq) {
+        if (!maxAccelVar.isFinite() || !maxGyroVar.isFinite() ||
+            maxAccelVar > maxAccelVarianceMps2Sq || maxGyroVar > maxGyroVarianceRadPerSecSq) {
             return RestCalibrationResult(
                 status = RestCalibrationStatus.REJECTED_MOTION_VARIANCE,
                 sampleCount = samples.size,
@@ -78,8 +105,19 @@ class RestAlignmentEstimator(
             )
         }
 
+        // Constant rotation can have zero variance even while the phone turns.
+        val meanRate = sqrt(gyroMean.sumOf { it * it })
+        if (!meanRate.isFinite() || meanRate > maxMeanGyroRadPerSec) {
+            return RestCalibrationResult(
+                status = RestCalibrationStatus.REJECTED_MOTION_VARIANCE,
+                sampleCount = samples.size,
+                rejectionReason = "Mean rotation exceeds parked limit"
+            )
+        }
+
         val gNorm = sqrt(accelMean[0] * accelMean[0] + accelMean[1] * accelMean[1] + accelMean[2] * accelMean[2])
-        if (gNorm < 1e-3) {
+        // Reject wrong units and sustained non-gravitational input even at zero variance.
+        if (gNorm !in (0.9 * 9.80665)..(1.1 * 9.80665)) {
             return RestCalibrationResult(
                 status = RestCalibrationStatus.REJECTED_MOTION_VARIANCE,
                 sampleCount = samples.size,

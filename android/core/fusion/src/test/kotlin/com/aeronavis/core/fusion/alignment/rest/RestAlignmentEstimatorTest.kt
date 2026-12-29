@@ -55,4 +55,30 @@ class RestAlignmentEstimatorTest {
         val result = estimator.estimate(samples, driverConfirmedParked = false)
         assertEquals(RestCalibrationStatus.REJECTED_NOT_PARKED, result.status)
     }
+
+    @Test fun corruptOrInterruptedRestWindowCannotCalibrate() {
+        val samples = generateStationarySamples(501, doubleArrayOf(0.0, 0.0, 9.81), DoubleArray(3))
+        val middle = samples[250]
+        for (bad in listOf(middle.copy(measurementTimeNs = samples[249].measurementTimeNs),
+            middle.copy(gyroRadPerSec = doubleArrayOf(Double.NaN, 0.0, 0.0)),
+            middle.copy(accelMps2 = DoubleArray(2)))) {
+            val window = samples.toMutableList().apply { set(250, bad) }
+            assertFalse(RestAlignmentEstimator().estimate(window, true).status == RestCalibrationStatus.SUCCESS)
+        }
+        val wrongUnits = generateStationarySamples(501, doubleArrayOf(0.0, 0.0, 1.0), DoubleArray(3))
+        assertEquals(RestCalibrationStatus.REJECTED_MOTION_VARIANCE,
+            RestAlignmentEstimator().estimate(wrongUnits, true).status)
+        val gap = samples.take(200) + samples.drop(220)
+        assertFalse(RestAlignmentEstimator().estimate(gap, true).status == RestCalibrationStatus.SUCCESS)
+    }
+
+    @Test
+    fun sustainedRotationCannotBecomeParkedGyroBias() {
+        val spinning = generateStationarySamples(
+            501, doubleArrayOf(0.0, 0.0, 9.80665), doubleArrayOf(0.0, 0.0, 1.0)
+        )
+        val result = RestAlignmentEstimator().estimate(spinning, driverConfirmedParked = true)
+        assertFalse(result.status == RestCalibrationStatus.SUCCESS)
+        assertTrue(result.gyroBiasRadPerSec == null)
+    }
 }

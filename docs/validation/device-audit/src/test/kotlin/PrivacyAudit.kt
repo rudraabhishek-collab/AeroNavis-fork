@@ -80,6 +80,7 @@ class PrivacyAudit {
                     listOf("A" to "B"), "Synthetic")
                 val pack = PackId("fixture", "1", "synthetic")
                 val plan = LivePlan(pack, 1, "B", EnuOrigin(0.0,0.0,0.0), map,
+                    accepts = LocalCarRouter(map.nodes.keys, listOf(GraphEdge("A", "B", 100.0)))::accepts,
                     candidates = { listOf(RoadSegmentCandidate("A", 0.0, 0.0, true, true)) },
                     calculate = { ticket ->
                         Reply(pack, RouteResult(marker, ticket.request.requestId, pack.version, RouteStatus.SUCCESS,

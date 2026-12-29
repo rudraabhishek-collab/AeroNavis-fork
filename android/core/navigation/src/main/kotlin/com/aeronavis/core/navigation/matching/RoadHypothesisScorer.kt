@@ -16,15 +16,21 @@ class RoadHypothesisScorer(
         poseRadius95M: Double
     ): MatchingResult {
         val normRadius = max(poseRadius95M, 1.0)
-        val credible = candidates
-            .filter { it.reachableFromPrevious != false && it.isOneWayCompatible != false &&
-                poseRadius95M.isFinite() && poseRadius95M >= 0 && it.distanceM in 0.0..normRadius &&
-                it.headingDiffRad?.isFinite() != false }
-            .map { c ->
-                val cost = (c.distanceM / normRadius) + headingWeight * (c.headingDiffRad?.let { abs(it) } ?: Math.PI / 2)
-                RoadHypothesis(segmentId = c.segmentId, score = cost, isUnmatched = false, candidate = c)
-            }
-            .sortedBy { it.score }
+        val eligible = candidates.filter { c ->
+            val edge = c.toNode
+            val projectionValid = if (edge == null) c.fraction == 0.0 else
+                edge.isNotBlank() && edge != c.segmentId && c.fraction > 0.0 && c.fraction < 1.0
+            c.segmentId.isNotBlank() && projectionValid &&
+                c.reachableFromPrevious != false && c.isOneWayCompatible != false &&
+                poseRadius95M.isFinite() && poseRadius95M >= 0 && c.distanceM in 0.0..normRadius &&
+                c.headingDiffRad?.let { abs(it) <= Math.PI } != false
+        }
+        // A junction has no single heading. Missing course evidence cannot decide a fork.
+        val compareCourse = eligible.all { it.headingDiffRad != null }
+        val credible = eligible.map { c ->
+            val angularCost = if (compareCourse) headingWeight * abs(requireNotNull(c.headingDiffRad)) else 0.0
+            RoadHypothesis(c.segmentId, c.distanceM / normRadius + angularCost, false, c)
+        }.sortedBy { it.score }
 
         if (credible.isEmpty()) {
             return MatchingResult(

@@ -42,3 +42,16 @@ Rebasing uses the new ENU basis transpose times the old basis in ECEF. Rotate na
 
 - Initial diagonal $\mathbf{P}_0 = \text{diag}(1.0\text{ m}^2 \times 3,\ 0.25\text{ m}^2/\text{s}^2 \times 3,\ 0.01\text{ rad}^2 \times 3,\ 0.01\text{ m}^2/\text{s}^4 \times 3,\ 10^{-4}\text{ rad}^2/\text{s}^2 \times 3)$.
 - Propagating `100` steps at `dt = 0.01 s` (`1.0 s`) with zero GNSS updates strictly increases `P[0,0]` (`E` variance) and `P[3,3]` (`vE` variance) while keeping $\mathbf{P}$ finite, symmetric, and positive semidefinite.
+
+## 4. Aligned car correction
+
+The phone velocity is expressed in ENU. R maps forward, left and up (FLU) to ENU. For a level vehicle moving forward, GNSS course clockwise from north gives ENU yaw π/2 − course. The owner requires stable mounting, resolved alignment, healthy tracking and a moving course at ≥1.5 m/s to initialize yaw. This assumes forward motion. Course alone cannot distinguish reversing from a change of vehicle heading. Live satellite tracking keeps the alignment gate closed.
+
+Let l be the vector from the vehicle reference point to the phone in FLU. The predicted reference velocity is
+`Rᵀ v − (ω_measured − b_g) × l`. Constrain only its lateral and vertical components, with residual equal to their negative. For a right attitude perturbation, use the corresponding rows of
+
+`H = [0, Rᵀ, [Rᵀ v]×, 0, −[l]×]`.
+
+The lever arm is treated as known. The observation noise is diagonal and treated as independent of the prior. Repeated constraints on rough roads and shared gyro noise can violate this approximation. The gate skips uncertain reverse travel, slip and severe turns. The filter solves the two-dimensional innovation system by LDLᵀ, updates covariance in Joseph form, injects all 15 error components and transforms covariance to the reset attitude coordinates. Applying just the velocity correction would leave the nominal state inconsistent with its covariance.
+
+For the identity rotation fixture in CarMotionConstraintTest, the lateral innovation variance is 0.5 + 100 × 0.01 + 4 × 0.0001 + 0.25² = 1.5629 m²/s². A lateral residual of −1 m/s changes north velocity from 1 to approximately 0.68008 m/s. This analytical check covers a single linearization. It does not establish field accuracy.

@@ -18,6 +18,7 @@ private class InMemoryHistoryDao(
     val sessions = mutableMapOf<String, NavigationSessionEntity>()
     var prefs: PrivacyPreferencesEntity? = null
     var insertAttempts = 0
+    var failReads = false
 
     override suspend fun insertSession(session: NavigationSessionEntity) {
         insertAttempts += 1
@@ -28,7 +29,7 @@ private class InMemoryHistoryDao(
     }
 
     override suspend fun listActiveSessions(nowUtcMs: Long): List<NavigationSessionEntity> =
-        sessions.values
+        if (failReads) error("private database path") else sessions.values
             .filter { it.expiresAtUtcMs > nowUtcMs && it.startUtcMs <= nowUtcMs }
             .sortedByDescending { it.startUtcMs }
 
@@ -212,5 +213,37 @@ class SummaryControllerTest {
         val replacedDoc = customProvider.loadNotice(NoticeType.PRIVACY)
         assertTrue(replacedDoc.availableOffline)
         assertEquals("Replaced policy for notices/privacy.txt", replacedDoc.body)
+    }
+
+    @Test fun readFailureAfterCommitCannotEraseReceiptOrRetryWrite() = kotlinx.coroutines.runBlocking {
+        val dao = InMemoryHistoryDao()
+        val repository = TripHistoryRepository(dao)
+        repository.setHistoryEnabled(true)
+        val ui = SummaryController.open(repository, clockUtcMs = { 5000L })
+        val capture = repository.beginTrip("CAR", 1000, 0)
+        dao.failReads = true
+        val result = ui.completeTrip(capture,
+            TripStopMetrics(5000, 4_000_000_000L, 100.0, 0.0, 0, 0, null, "Arrived"))
+        assertTrue(result.saveStatus is SaveStatusUi.Saved)
+        assertEquals("Arrived", result.endReason)
+        assertEquals(1, dao.insertAttempts)
+        assertTrue(ui.settingsState.summaries.isEmpty())
+        dao.failReads = false
+        ui.refreshHistory()
+        assertEquals(1, ui.settingsState.summaries.size)
+        assertEquals(1, dao.insertAttempts)
+    }
+
+    @Test fun serviceStopSavesWithoutReadingUnrelatedHistory() = kotlinx.coroutines.runBlocking {
+        val dao = InMemoryHistoryDao()
+        val repository = TripHistoryRepository(dao)
+        repository.setHistoryEnabled(true)
+        val capture = repository.beginTrip("CAR", 1000, 0)
+        dao.failReads = true
+        val receipt = SummaryController.finish(repository, capture,
+            TripStopMetrics(5000, 4_000_000_000L, 100.0, 0.0, 0, 0, null, "Arrived", 120.0))
+        assertTrue(receipt.saveStatus is SaveStatusUi.Saved)
+        assertEquals(120.0, dao.sessions.getValue(capture.sessionId).plannedDistanceM!!, 0.0)
+        assertEquals(1, dao.insertAttempts)
     }
 }

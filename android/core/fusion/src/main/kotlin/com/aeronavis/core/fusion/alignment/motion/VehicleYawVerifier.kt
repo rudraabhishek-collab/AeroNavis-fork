@@ -20,12 +20,27 @@ class VehicleYawVerifier(
     private var state = MotionAlignmentState.UNRESOLVED
     private var yawOffsetRad: Double? = null
 
+    private var lastTimeNs = -1L
+
     fun process(sample: MotionSample): MotionAlignmentResult {
-        require(sample.accelHorizPhoneMps2.size >= 2) {
-            "accelHorizPhoneMps2 must contain at least 2 elements [ax, ay]"
+        val t = sample.measurementTimeNs
+        val horizontal = sample.accelHorizPhoneMps2
+        if (t <= lastTimeNs || horizontal.size < 2 || !horizontal[0].isFinite() ||
+            !horizontal[1].isFinite() || !sample.gyroYawRateRadPerSec.isFinite() ||
+            !sample.gravityTiltDeltaRad.isFinite() || sample.gnssSpeedDeltaMps?.isFinite() == false ||
+            sample.gnssSpeedMps?.let { !it.isFinite() || it < 0.0 } == true
+        ) {
+            // A bad observation cannot change the estimate or authorize constraints.
+            return MotionAlignmentResult(
+                state = state,
+                constraintsEnabled = false,
+                invalidationReason = InvalidationReason.INVALID_SAMPLE,
+                measurementTimeNs = t
+            )
         }
+        lastTimeNs = t
         // 1. Detect mid-trip mount slip or phone handling
-        if (sample.gravityTiltDeltaRad > maxTiltSlipRad) {
+        if (abs(sample.gravityTiltDeltaRad) > maxTiltSlipRad) {
             state = MotionAlignmentState.INVALIDATED_SLIP
             yawOffsetRad = null
             return MotionAlignmentResult(
@@ -73,7 +88,8 @@ class VehicleYawVerifier(
         // 4. Residual check when aligned
         val yaw = yawOffsetRad
         if (state == MotionAlignmentState.ALIGNED && yaw != null) {
-            val lateralResidual = abs(-ax * sin(yaw) + ay * cos(yaw))
+            // R(yaw) maps phone to vehicle. Row two is [sin(yaw), cos(yaw)].
+            val lateralResidual = abs(ax * sin(yaw) + ay * cos(yaw))
             if (lateralResidual > maxLateralResidualMps2) {
                 state = MotionAlignmentState.INVALIDATED_HANDLING
                 yawOffsetRad = null

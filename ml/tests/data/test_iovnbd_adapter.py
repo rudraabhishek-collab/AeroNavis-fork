@@ -20,12 +20,14 @@ from ml.src.data.iovnbd.adapter import (
 )
 
 
-def _write_synthetic_10hz_drive(path: Path, num_rows: int = 35, start_speed: float = 5.0) -> None:
+def _write_synthetic_10hz_drive(
+    path: Path, num_rows: int = 35, start_speed: float = 5.0, accel: float = 0.2
+) -> None:
     lines = ["timestamp,accel_x,accel_y,accel_z,gyro_x,gyro_y,gyro_z,speed_mps"]
     for i in range(num_rows):
         t = i * 0.1
         speed = start_speed + 0.05 * i
-        lines.append(f"{t:.2f},0.2,0.0,9.81,0.0,0.0,0.01,{speed:.3f}")
+        lines.append(f"{t:.2f},{accel},0.0,9.81,0.0,0.0,0.01,{speed:.3f}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -72,6 +74,14 @@ class IOVNBDAdapterTests(unittest.TestCase):
         with self.assertRaises(IOVNBDValidationError):
             split_drives_by_session(["d1", "d1", "d2"])
 
+    def test_renamed_identical_imu_rejected_even_with_changed_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx in range(3):
+                _write_synthetic_10hz_drive(root / f"drive_{idx}.csv", start_speed=5.0 + idx)
+            with self.assertRaisesRegex(IOVNBDValidationError, "duplicated"):
+                evaluate_10hz_benchmark(root)
+
     def test_env_root_and_10hz_benchmark_pipeline(self) -> None:
         old_env = os.environ.pop("AERONAVIS_DATA_ROOT", None)
         try:
@@ -82,7 +92,9 @@ class IOVNBDAdapterTests(unittest.TestCase):
                 iovnbd_dir = Path(tmp) / "iovnbd"
                 iovnbd_dir.mkdir()
                 for idx in range(4):
-                    _write_synthetic_10hz_drive(iovnbd_dir / f"session_{idx}.csv", num_rows=30)
+                    _write_synthetic_10hz_drive(
+                        iovnbd_dir / f"session_{idx}.csv", num_rows=30, accel=0.2 + 0.01 * idx
+                    )
 
                 os.environ["AERONAVIS_DATA_ROOT"] = tmp
                 report = evaluate_10hz_benchmark()
