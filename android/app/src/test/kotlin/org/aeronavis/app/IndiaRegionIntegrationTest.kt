@@ -27,6 +27,6 @@ class IndiaRegionIntegrationTest {
             RouteRequest("blr-smoke", 1L, loaded.viewport.installedVersion, "start", "end")
         )
         assertEquals(RouteStatus.SUCCESS, result.status)
-        assertEquals(listOf("start", "mid", "end"), result.pathNodes)
+        assertEquals(listOf("start", "mid", "end"), result.geometryNodes)
     }
 }
