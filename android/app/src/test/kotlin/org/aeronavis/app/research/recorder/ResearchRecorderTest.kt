@@ -9,6 +9,25 @@ import javax.crypto.KeyGenerator
 
 class ResearchRecorderTest {
 
+    @Test
+    fun malformedManifestRefusesExportWithoutPublishingData() {
+        val root = Files.createTempDirectory("invalid_manifest").toFile()
+        try {
+            val cipher = newCipher()
+            val recorder = ResearchTripRecorder(root, cipher)
+            val id = validSpec().driveId
+            val dir = File(root, "research_archives/$id").apply { mkdirs() }
+            val dest = File(root, "export")
+            for (payload in listOf("{", "[]", "{}", """{"drive_id":"$id","consent_eligibility":{"consent_granted":true,"retention_expiry_utc":"invalid"}}""")) {
+                File(dir, "manifest.json.enc").writeBytes(cipher.encrypt(payload.toByteArray()))
+                assertFalse(recorder.exportDecryptedArchive(id, dest, 1500))
+                assertFalse(dest.exists())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun newCipher(): ArchiveCipher {
         val kg = KeyGenerator.getInstance("AES").apply { init(128) }
         return AesGcmArchiveCipher(kg.generateKey())
@@ -20,7 +39,7 @@ class ResearchRecorderTest {
         custodianId = "shahkhushi0307",
         consentGeneration = 1,
         retentionExpiryUtcMs = expiryMs,
-        retentionExpiryIso = "2099-12-31T00:00:00Z"
+        retentionExpiryIso = java.time.Instant.ofEpochMilli(expiryMs).toString()
     )
 
     private fun validSpec(driveId: String = "drive-test-001") = RecorderSessionSpec(
@@ -131,5 +150,106 @@ class ResearchRecorderTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    private fun sample(index: Int, source: String = "ACCEL"): ImuRecord {
+        val t = 1_000_000_000L + index * 10_000_000L
+        return ImuRecord(source, validSpec().bootEpoch, index.toLong(), t, t + 1000L,
+            if (source == "ACCEL") "m/s^2" else "rad/s", "PHONE", "GOOD", 0.01, FloatArray(3))
+    }
+
+    private fun finalized(root: File, consent: RecorderConsentConfig = validConsent()): ResearchTripRecorder {
+        val recorder = ResearchTripRecorder(root, newCipher())
+        assertTrue(recorder.startSession(consent, validSpec(), 1000) is RecorderStartResult.Started)
+        repeat(205) { i ->
+            assertTrue(recorder.recordImu(sample(i), 1100))
+            assertTrue(recorder.recordImu(sample(i, "GYRO"), 1100))
+        }
+        assertTrue(recorder.recordGnss(GnssRecord(validSpec().bootEpoch, 0, 1_000_000_000L,
+            1_001_000_000L, "GOOD", 2.0, DoubleArray(3)), 1100))
+        assertTrue(recorder.stopAndFinalize())
+        return recorder
+    }
+
+    @Test fun expiredArchiveCannotBeExported() {
+        val root = Files.createTempDirectory("expiry").toFile()
+        try {
+            val recorder = finalized(root)
+            val dest = File(root, "export")
+            assertFalse(recorder.exportDecryptedArchive(validSpec().driveId, dest, 2_000_000))
+            assertFalse(dest.exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun missingStreamCannotLeavePartialPlaintext() {
+        val root = Files.createTempDirectory("partial").toFile()
+        try {
+            val recorder = finalized(root)
+            val id = validSpec().driveId
+            assertTrue(File(root, "research_archives/$id/gnss.jsonl.enc").delete())
+            val dest = File(root, "export")
+            assertFalse(recorder.exportDecryptedArchive(id, dest, 1500))
+            assertFalse(dest.exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun repeatedDriveAndDestinationAreRefused() {
+        val root = Files.createTempDirectory("duplicate").toFile()
+        try {
+            val recorder = finalized(root)
+            val dest = File(root, "existing").apply { mkdir() }
+            assertFalse(recorder.exportDecryptedArchive(validSpec().driveId, dest, 1500))
+            assertTrue(recorder.startSession(validConsent(), validSpec(), 1500) is RecorderStartResult.Refused)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun rejectsMalformedAndReorderedSamples() {
+        val root = Files.createTempDirectory("invalid").toFile()
+        val recorder = ResearchTripRecorder(root, newCipher())
+        try {
+            recorder.startSession(validConsent(), validSpec(), 1000)
+            assertFalse(recorder.recordImu(sample(0, "UNKNOWN"), 1100))
+            assertFalse(recorder.recordImu(sample(0).copy(values = FloatArray(2)), 1100))
+            assertFalse(recorder.recordImu(sample(0).copy(accuracy = Double.NaN), 1100))
+            assertFalse(recorder.recordImu(sample(0).copy(bootEpoch = "other"), 1100))
+            assertTrue(recorder.recordImu(sample(1), 1100))
+            assertFalse(recorder.recordImu(sample(1), 1100))
+            assertFalse(recorder.recordImu(sample(0), 1100))
+            assertFalse(recorder.recordImu(sample(2).copy(frame = "VEHICLE_FLU"), 1100))
+        } finally { recorder.stopAndAbandon(); root.deleteRecursively() }
+    }
+
+    @Test fun mismatchedConsentDatesAreRefused() {
+        val root = Files.createTempDirectory("consent").toFile()
+        try {
+            val consent = validConsent().copy(retentionExpiryIso = "2099-01-01T00:00:00Z")
+            val recorder = ResearchTripRecorder(root, newCipher())
+            assertTrue(recorder.startSession(consent, validSpec(), 1000) is RecorderStartResult.Refused)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun phoneFrameSurvivesExport() {
+        val root = Files.createTempDirectory("phone-frame").toFile()
+        try {
+            val expiry = java.time.Instant.parse("2099-01-01T00:00:00Z")
+            val recorder = finalized(root, validConsent(expiry.toEpochMilli()))
+            val dest = File(root, "export")
+            assertTrue(recorder.exportDecryptedArchive(validSpec().driveId, dest, 1500))
+            assertFalse(File(dest, "manifest.json").readText().contains("VEHICLE_FLU"))
+            // CI checks the actual decrypted Android export with the Python intake tool.
+            System.getProperty("pilotReaderRoot")?.let { repo ->
+                val process = ProcessBuilder("python3", "-m", "ml.src.data.aeronavis_pilots",
+                    "--license-reference", "synthetic-test-only", dest.absolutePath)
+                    .directory(File(repo)).redirectErrorStream(true).start()
+                try {
+                    assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS))
+                    val output = process.inputStream.bufferedReader().readText()
+                    org.junit.Assert.assertEquals(output, 0, process.exitValue())
+                    assertTrue(output.contains("CHECK_REFERENCE_AND_MOUNT"))
+                } finally {
+                    if (process.isAlive) process.destroyForcibly()
+                }
+            }
+        } finally { root.deleteRecursively() }
     }
 }

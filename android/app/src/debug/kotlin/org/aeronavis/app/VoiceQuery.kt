@@ -34,17 +34,24 @@ internal fun VoiceQuery(origin: String, language: VoiceLanguage?, search: (Strin
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) note = "Microphone permission denied. Type a destination."
-        else if (context.online() && job == null) job = scope.launch {
+        else if (!context.online()) note = "Offline. Search by typing."
+        else if (job == null) job = scope.launch {
             try {
                 note = "Listening for four seconds…"
                 val bytes = withContext(Dispatchers.IO) { recordQuery() }
                 ensureActive()
+                if (!context.online()) {
+                    note = "Offline. Search by typing."
+                    return@launch
+                }
                 note = "Transcribing…"
                 val result = runInterruptible(Dispatchers.IO) {
                     bridge.transcribeForConfirmation(bytes, language ?: VoiceLanguage.EN_IN)
                 }
                 transcript = (result as? VoiceSearchOutcome.ReadyForConfirmation)?.transcript
                 note = if (transcript == null) "Voice unavailable. Type a destination." else "Check the destination before searching."
+            } catch (_: TimeoutCancellationException) {
+                note = "Recording timed out. Type a destination."
             } catch (cancel: CancellationException) {
                 note = "Cancelled"
                 throw cancel

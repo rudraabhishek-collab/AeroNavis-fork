@@ -5,6 +5,14 @@
 
 ---
 
+## Release build boundary
+
+The launch screen in `android/app/src/main/kotlin/org/aeronavis/app/MainActivity.kt` exposes history and privacy in release. Offline map installation and route preview are debug-only. `PilotCatalog` pins two synthetic packs and `PilotGraph` derives junctions from diagram labels. Neither is eligible for use on roads.
+
+Before enabling navigation in release, supply an approved pack with licensed, surveyed geometry, directed access and turn data, local search, offline rendering resources and attribution. Configure the production verification key and test the exact release package with download interruption, rollback, network loss, ambiguous roads, rerouting, arrival and process restart. Keep the demo verifier out of that build.
+
+The unsigned APK content check does not verify a release signer. The release owner must sign the candidate using the approved signing service, verify the expected signer and APK digest, and retain that exact build for the trials below. Keep the zero-second outage horizon and baseline-only ML policy until evidence supports a different decision. Optional provider voice also requires independent privacy and service qualification before inclusion.
+
 ## 1. Upstream Evidence & Qualification Blockers
 
 | Blocker | Owner | Current State | Required to Unblock |
@@ -18,9 +26,9 @@
 ## 2. Accessibility, Privacy & Storage Blockers (`#57`)
 
 From [device-audit README](../validation/device-audit/README.md):
-1. **Settings history switch semantics (`P0`):** Bind the switch label/caption and checked state into a single accessible toggle and verify TalkBack on physical Android devices.
-2. **Notice selector wrapping at 160% portrait (`P0`):** Stack or wrap `Privacy Notice`, `Terms of Use`, and `Open-Source & Map Attributions` buttons so `Attributions` never collapses at large font sizes.
-3. **`:core:storage:history` Room KSP build (`P0`):** Restore supported Room DAO code generation and execute `:core:storage:history:test` and `:feature:summary:test` on CI/Android SDK.
+1. **History consent** — The entire row now exposes one checked switch with its label and retention explanation. The 160% font host interaction passed. Verify focus order, spoken state and activation with TalkBack.
+2. **Notice selector** — Three vertically stacked full-width buttons passed the host visibility and callback checks. Verify on physical portrait and landscape screens with large fonts.
+3. **Room history** — Local clean Android compilation, KSP generation, history and summary host tests passed. Device migration and retention checks still require signed-build evidence.
 4. **Device-level privacy checks (`P0`):** Verify Logcat, crash attachments, merged release manifests, backup/restore, and cross-device transfer on physical API 29–36 devices.
 
 ---

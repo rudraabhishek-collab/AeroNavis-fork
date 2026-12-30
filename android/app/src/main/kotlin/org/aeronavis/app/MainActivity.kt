@@ -4,7 +4,6 @@ import android.Manifest.permission.ACCESS_COARSE_LOCATION
 import android.Manifest.permission.ACCESS_FINE_LOCATION
 import android.Manifest.permission.POST_NOTIFICATIONS
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -117,7 +116,7 @@ class MainActivity : ComponentActivity() {
                     when (trip.phase) {
                         Phase.BROWSE -> {
                             Button(onClick = { LocalHistory.show.value = true }) { Text("Trip history and privacy") }
-                            if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                            if (BuildConfig.DEBUG) {
                                 Button(onClick = {
                                     startActivity(Intent().setClassName(this@MainActivity, "$packageName.RegionActivity"))
                                 }) { Text("Manage offline maps") }

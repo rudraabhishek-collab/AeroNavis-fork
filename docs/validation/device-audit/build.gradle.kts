@@ -39,7 +39,16 @@ dependencies {
     testImplementation("org.jetbrains.compose.material3:material3-desktop:1.8.2")
     testImplementation("org.jetbrains.compose.ui:ui-test-desktop:1.8.2")
     val arch = if (System.getProperty("os.arch") == "aarch64") "arm64" else "x64"
-    testRuntimeOnly("org.jetbrains.skiko:skiko-awt-runtime-macos-$arch:0.9.4.2")
+    val platform = when {
+        System.getProperty("os.name").startsWith("Mac") -> "macos"
+        System.getProperty("os.name").startsWith("Windows") -> "windows"
+        else -> "linux"
+    }
+    testRuntimeOnly("org.jetbrains.skiko:skiko-awt-runtime-$platform-$arch:0.9.4.2")
+}
+
+tasks.test {
+    systemProperty("java.awt.headless", "true")
 }
 
 tasks.register<Exec>("audit") {

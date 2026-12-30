@@ -1,5 +1,64 @@
 # Test and accuracy validation
 
+## Cross-module regression pass on 9976d9e with local edits · HOLD
+
+The macOS build used an isolated SDK 36 workspace. All 174 Android and host audit inputs compared byte for byte with the working tree. Physical trials were excluded by request.
+
+| Boundary | Reproduction and correction | Evidence |
+|---|---|---|
+| GNSS to guidance | The estimator retained GOOD during a weak fix. TripCoordinator now tracks callback order separately from accepted position time. TripEstimatorOwner degrades quality without advancing the trusted fix or retaining a prediction anchor. | TripCoordinatorTest reproduced the GOOD mismatch and checks delayed callbacks, duplicates and timeout. |
+| Android recorder to Python | Expired consent, incomplete exports, duplicate drives, reordered samples and incorrect frame metadata could cross the archive boundary. ResearchTripRecorder validates sessions, checks digests and stages exports before publication. Malformed encrypted manifest content previously raised JsonSyntaxException. Invalid metadata now refuses export. | ResearchRecorderTest includes an encrypted synthetic round trip through the Python pilot CLI. Archive reader tests check consent expiry, units and frames. The recorder still buffers streams in memory and is separate from production trip capture. |
+| Voice client to proxy | A valid WAV with extra chunks could fail the Android decoder. The proxy rewraps validated PCM in a standard header. The Saaras client bounds replies and call duration and disables redirects and automatic retries. VoiceQuery checks connectivity again after permission and capture. | Proxy WAV fixture with extra metadata and Android multipart interceptor tests. No live provider or microphone run. |
+| CI coverage | The Android workflow now runs all module test tasks, release lint, the Python pilot reader and loopback pack recovery. | Local runs only. Hosted CI remains unverified. |
+
+Final Gradle XML contained **296 executions across 221 distinct class and method pairs**, zero failures, errors or skips. Eight lint reports were clean. Debug, instrumentation and unsigned release APKs assembled. Baseline checks passed. Release SHA-256 was `a5cef4117de0917ca6c8a5727c135e010bc6fd38661eab7c8fcf9a5cd2cf884d`. Native stripping warnings for MapLibre, SQLite and AndroidX graphics and JVM native access warnings for Skiko and SQLite remain.
+
+Separate host runs passed the release journey (24), UI audit (19), region manager (7), search (9), preview (9), driving (4) and coordinator (22). These overlap with standard tests. One HTTPS loopback scenario verified interruption, recovery, corrupt update handling and offline reopening with synthetic packs. Python passed 169 tests and 57 subtests. Ruff, pip dependency consistency, 13 YAML parses and Git whitespace checks passed. After the final malformed manifest fix the Android builds, standard tests, lint and APK checks ran again incrementally.
+
+```sh
+python -m pytest -q -ra
+python -m pip check
+ruff check .
+git diff --check
+cd android
+./gradlew --max-workers=2 --offline --continue --no-daemon -PverifyPilotReader=true clean :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease test :app:lintRelease lintDebug :core:maps:renderer:assembleDebug
+./gradlew --max-workers=2 --offline --continue -PverifyPilotReader=true -I app/release/release.gradle -I ../docs/validation/device-audit/audit.gradle :trip-coordinator-tests:releaseJourney :device-audit:audit :feature:region-manager:offlineTest :core:maps:search:offlineTest :feature:preview:offlineTest :feature:driving:offlineTest :trip-coordinator-tests:offlineTest :core:storage:regions:test :core:storage:transfer:test :feature:diagnostics:test :feature:voice-search:test :feature:summary:test :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease testDebugUnitTest :core:storage:history:test :app:lintDebug :core:maps:renderer:assembleDebug :core:maps:renderer:testDebugUnitTest :core:maps:renderer:lintDebug :device-audit:test --tests DeviceAudit --tests PrivacyAudit
+python3 app/release/check_baseline.py app/build/outputs/apk/debug/*.apk
+python3 app/release/check_baseline.py --release app/build/outputs/apk/release/*.apk
+cd ..
+python -u tools/pack-delivery/verify.py -v
+```
+
+Offline Gradle runs require a populated dependency cache. No emulator or device tests ran. The release variant still lacks an approved region and production navigation entry point. The APK is unsigned and excludes model deployment. See [publication prerequisites](../release/PUBLICATION_BLOCKERS.md).
+
+## Release checks on 9976d9e plus local changes · HOLD
+
+No production route is available in the release variant. See [publication prerequisites](../release/PUBLICATION_BLOCKERS.md). This pass used an isolated Android SDK 36 build on macOS. Compared 174 Android and audit input files with the workspace byte for byte.
+
+| Regression | Result |
+|---|---|
+| An otherwise legal worker route substituted a U-turn for the pinned instruction. | The new coordinator test failed before the fix. The coordinator copies worker collections and LocalCarRouter checks the maneuver generated by the graph. A mismatch pauses guidance before display and translation. The pilot still has node-based instructions. |
+| One spurious fix on the final leg caused irreversible arrival. | The test reproduced ARRIVED instead of PAUSED. Three consecutive destination matches and a fresh authorized fix are now required. During confirmation the previous cue and distance disappear. This reuses the provisional recovery threshold and cannot rule out correlated GNSS errors. |
+| History consent had a separate label and switch. | The new host interaction failed before the change. At 160% font size the label, retention caption and state now belong to one toggle. All 216 control observations were visible with one callback each. All 12 notice layouts reached the end. Physical TalkBack remains open. |
+| Release unit tests were absent from the initial task graph. | Enabled the release host test builder. The standard coordinator test now checks the zero-second qualification table. Added release lint and compiled APK checks to CI. |
+
+From android with ANDROID_HOME set, using cached dependencies, built and tested with
+
+```sh
+./gradlew --max-workers=2 --offline --continue --no-daemon clean :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease testDebugUnitTest :core:storage:history:test :feature:summary:test :trip-coordinator-tests:test :app:lintDebug :core:maps:renderer:assembleDebug :core:maps:renderer:lintDebug
+./gradlew --max-workers=2 --offline --continue --no-daemon -I ../docs/validation/device-audit/audit.gradle :device-audit:test --tests DeviceAudit --tests PrivacyAudit :device-audit:audit
+./gradlew --max-workers=2 --offline --continue -I app/release/release.gradle -I ../docs/validation/device-audit/audit.gradle :trip-coordinator-tests:releaseJourney :device-audit:audit :feature:region-manager:offlineTest :core:maps:search:offlineTest :feature:preview:offlineTest :feature:driving:offlineTest :trip-coordinator-tests:offlineTest :core:storage:regions:test :core:storage:transfer:test :feature:diagnostics:test :feature:voice-search:test :feature:summary:test :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease testDebugUnitTest :core:storage:history:test :app:lintDebug :core:maps:renderer:assembleDebug :core:maps:renderer:testDebugUnitTest :core:maps:renderer:lintDebug
+python3 app/release/check_baseline.py app/build/outputs/apk/debug/*.apk
+python3 app/release/check_baseline.py --release app/build/outputs/apk/release/*.apk
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/release/*.apk
+```
+
+The three Gradle runs passed. The combined Android XML reports contain 250 executions, including 31 release app tests, with 183 distinct class/method pairs and zero failures, errors or skips. Separate overlapping offline suites passed for journey (23), privacy and accessibility (19), coordinator (21), region manager (7), search (9), preview (9) and driving (4). App debug and release lint and renderer debug lint found no issues. Debug, instrumentation and unsigned release APKs assembled. Both content checks passed. JVM native access warnings remain. The new Linux CI workflow has only been exercised locally on macOS.
+
+The unsigned release APK SHA-256 was `cfba3f049c34b1a9c0faecf86e0ee4d4f6028a3265caad85b610bfd15173d56e`. Signature verification exited 1, as expected for the unsigned build. ADB reported zero connected devices. Instrumentation, physical drives, battery, backup/restore and production voice or ML were not verified.
+
+At repository root, `python -m pytest -q -ra` passed 166 tests and 54 subtests. Ruff and git diff --check passed. The field auditor exited 1 with HOLD and zero accepted drives. No raw recordings, operator attestations or release signatures were generated.
+
 ## Parked calibration integration · local changes on 0b6a5e8
 
 The debug pilot now connects explicit confirmation to the existing rest estimator through TripMotion. [Operation and assumptions](../../android/TRIP_SERVICE.md#optional-parked-gyro-check). Previously no trip path collected a rest window.

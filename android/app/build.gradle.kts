@@ -21,14 +21,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    sourceSets.getByName("main") { kotlin.srcDir("../feature/driving/src/ui/kotlin")
-        kotlin.srcDir("../feature/summary/src/main/kotlin")
-        resources.srcDir("../feature/summary/src/main/resources")
+    sourceSets.getByName("main") {
+        kotlin.directories.add("../feature/driving/src/ui/kotlin")
+        kotlin.directories.add("../feature/summary/src/main/kotlin")
+        resources.directories.add("../feature/summary/src/main/resources")
     }
     sourceSets.getByName("debug") {
-        kotlin.srcDir("../feature/region-manager/src/ui/kotlin")
-        kotlin.srcDir("../feature/preview/src/ui/kotlin")
-        assets.srcDir("../feature/region-manager/demo")
+        kotlin.directories.add("../feature/region-manager/src/ui/kotlin")
+        kotlin.directories.add("../feature/preview/src/ui/kotlin")
+        assets.directories.add("../feature/region-manager/demo")
     }
     buildTypes.named("debug") {
         val origin = providers.gradleProperty("voiceProxyOrigin").orNull.orEmpty()
@@ -55,7 +56,7 @@ dependencies {
     debugImplementation(project(":feature:region-manager"))
     debugImplementation(project(":feature:preview"))
     implementation(project(":core:maps:router"))
-    debugImplementation("com.google.code.gson:gson:2.11.0")
+    implementation("com.google.code.gson:gson:2.11.0")
     val composeBom = platform("androidx.compose:compose-bom:2025.08.01")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
@@ -70,4 +71,13 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     inputs.file("src/main/AndroidManifest.xml")
+    if (providers.gradleProperty("verifyPilotReader").orNull == "true") {
+        val repo = rootProject.projectDir.parentFile
+        inputs.files(fileTree(repo.resolve("ml/src/data")) { include("**/*.py") })
+        systemProperty("pilotReaderRoot", repo.absolutePath)
+    }
+}
+
+androidComponents.beforeVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    variant.hostTests.getValue(com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE).enable = true
 }

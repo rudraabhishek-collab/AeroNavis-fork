@@ -1,5 +1,10 @@
 package com.aeronavis.core.voice
 
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -124,5 +129,30 @@ class SaarasDestinationSearchTest {
         org.junit.Assert.assertNull(PcmClip.decode(wav))
         org.junit.Assert.assertTrue(runCatching { SaarasTranscribeClient("http://example.org") }.isFailure)
         org.junit.Assert.assertTrue(runCatching { BulbulClient("https://user@example.org") }.isFailure)
+    }
+
+    @Test fun transportSendsBoundedMultipartAndRejectsOversizedTranscript() {
+        var calls = 0
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            calls++
+            assertEquals("https://proxy.example/api/v1/voice/transcribe", request.url.toString())
+            assertEquals("no-store", request.header("Cache-Control"))
+            val buffer = Buffer()
+            val body = requireNotNull(request.body)
+            body.writeTo(buffer)
+            assertEquals(buffer.size, body.contentLength())
+            val multipart = buffer.readUtf8()
+            assertTrue(multipart.contains("name=\"language_code\""))
+            assertTrue(multipart.contains("name=\"file\""))
+            assertTrue(multipart.contains("od-IN"))
+            val transcript = if (calls == 1) "Market" else "x".repeat(65536)
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+                .body("""{"transcript":"$transcript","language_code":"od-IN"}""".toResponseBody()).build()
+        }.build()
+        val client = SaarasTranscribeClient("https://proxy.example", VoiceMultipartTransport(http))
+        assertTrue(client.transcribe(byteArrayOf(1, 2), VoiceLanguage.OD_IN) is TranscribeResult.Success)
+        assertTrue(client.transcribe(byteArrayOf(1, 2), VoiceLanguage.OD_IN) is TranscribeResult.Rejected)
+        assertEquals(2, calls)
     }
 }

@@ -1,11 +1,12 @@
 package com.aeronavis.core.voice
 
 import com.google.gson.JsonParser
-import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
-import java.net.HttpURLConnection
-import java.net.URI
-import java.util.UUID
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 
 enum class RejectionReason {
     EMPTY_AUDIO,
@@ -36,7 +37,10 @@ interface MultipartHttpTransport {
     ): MultipartHttpResponse
 }
 
-class HttpUrlConnectionMultipartTransport : MultipartHttpTransport {
+/** Keep uploads on the configured gateway and bound both time and decoded reply size. */
+class VoiceMultipartTransport(client: OkHttpClient = OkHttpClient()) : MultipartHttpTransport {
+    private val http = client.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
+
     override fun postMultipart(
         url: String,
         fields: Map<String, String>,
@@ -46,40 +50,21 @@ class HttpUrlConnectionMultipartTransport : MultipartHttpTransport {
         fileBytes: ByteArray,
         timeoutMs: Int
     ): MultipartHttpResponse {
-        val boundary = "----AeroNavisBoundary${UUID.randomUUID()}"
-        val connection = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = false
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-        }
-
-        try {
-            val payload = ByteArrayOutputStream()
-            DataOutputStream(payload).use { out ->
-                for ((name, value) in fields) {
-                    out.writeBytes("--$boundary\r\n")
-                    out.writeBytes("Content-Disposition: form-data; name=\"$name\"\r\n\r\n")
-                    out.write(value.toByteArray(Charsets.UTF_8))
-                    out.writeBytes("\r\n")
-                }
-                out.writeBytes("--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"$fileFieldName\"; filename=\"$fileName\"\r\n")
-                out.writeBytes("Content-Type: $contentType\r\n\r\n")
-                out.write(fileBytes)
-                out.writeBytes("\r\n--$boundary--\r\n")
+        require(timeoutMs > 0)
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+        fields.forEach { (name, value) -> form.addFormDataPart(name, value) }
+        form.addFormDataPart(fileFieldName, fileName, fileBytes.toRequestBody(contentType.toMediaType()))
+        val request = Request.Builder().url(url).header("Cache-Control", "no-store")
+            .post(form.build()).build()
+        require(request.url.isHttps)
+        val call = http.newCall(request)
+        call.timeout().timeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+        call.execute().use { response ->
+            val body = response.body
+            if (response.code != 200 || body == null || body.source().request(65_537L)) {
+                return MultipartHttpResponse(response.code, "")
             }
-
-            connection.outputStream.use { it.write(payload.toByteArray()) }
-
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            return MultipartHttpResponse(statusCode = status, body = body)
-        } finally {
-            connection.disconnect()
+            return MultipartHttpResponse(response.code, body.string())
         }
     }
 }
@@ -90,10 +75,11 @@ class HttpUrlConnectionMultipartTransport : MultipartHttpTransport {
  */
 class SaarasTranscribeClient(
     baseUrl: String,
-    private val transport: MultipartHttpTransport = HttpUrlConnectionMultipartTransport(),
+    private val transport: MultipartHttpTransport = VoiceMultipartTransport(),
     private val timeoutMs: Int = 15_000
 ) {
     init {
+        require(timeoutMs > 0)
         val uri = java.net.URI(baseUrl)
         require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
             uri.query == null && uri.fragment == null && uri.path in listOf("", "/"))

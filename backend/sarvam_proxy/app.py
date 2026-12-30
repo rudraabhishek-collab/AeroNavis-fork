@@ -124,6 +124,13 @@ def _response(body: bytearray, field: str) -> dict[str, Any]:
                 frames = clip.readframes(count)
                 if not 0 < count <= 30 * WAV_RATE_HZ or len(frames) != 2 * count or not any(frames):
                     raise ValueError
+            # Android PcmClip requires a 44-byte PCM header. Strip optional
+            # provider metadata without resampling or changing the waveform.
+            normalized = io.BytesIO()
+            with wave.open(normalized, "wb") as out:
+                out.setparams((1, 2, WAV_RATE_HZ, 0, "NONE", ""))
+                out.writeframes(frames)
+            data["audios"] = [base64.b64encode(normalized.getvalue()).decode("ascii")]
         elif not isinstance(value, str) or not value.strip() or len(value) > 4096:
             raise ValueError
         return data

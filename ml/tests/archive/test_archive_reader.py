@@ -12,6 +12,7 @@ from ml.src.data.archive.reader import (
     ChecksumMismatchError,
     ConsentError,
     DuplicateDriveIdError,
+    InvalidStreamRecordError,
     MissingStreamError,
     PathTraversalError,
     UnsupportedVersionError,
@@ -63,6 +64,29 @@ class TripArchiveReaderTests(unittest.TestCase):
         seen = {"drive-synthetic-001"}
         with self.assertRaises(DuplicateDriveIdError):
             read_trip_archive(FIXTURE_DIR, seen_drive_ids=seen)
+
+    def test_rejects_expired_or_ambiguous_retention(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "archive"
+            shutil.copytree(FIXTURE_DIR, directory)
+            path = directory / "manifest.json"
+            manifest = json.loads(path.read_text())
+            for expiry in ("2000-01-01T00:00:00Z", "2099-01-01T00:00:00", "not-a-time"):
+                manifest["consent_eligibility"]["retention_expiry_utc"] = expiry
+                path.write_text(json.dumps(manifest))
+                with self.subTest(expiry=expiry), self.assertRaises(ConsentError):
+                    read_trip_archive(directory)
+
+    def test_stream_metadata_must_match_actual_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "archive"
+            shutil.copytree(FIXTURE_DIR, directory)
+            path = directory / "manifest.json"
+            manifest = json.loads(path.read_text())
+            manifest["channel_inventory"]["accel"]["frame"] = "PHONE"
+            path.write_text(json.dumps(manifest))
+            with self.assertRaises(InvalidStreamRecordError):
+                read_trip_archive(directory)
 
     def test_rejects_missing_consent_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -18,8 +18,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.aeronavis.storage.history.NavigationSessionEntity
@@ -109,21 +109,24 @@ fun HistorySettingsScreen(
         Text("History & Privacy Settings", style = MaterialTheme.typography.headlineSmall)
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().toggleable(
+                value = state.historyEnabled,
+                role = Role.Switch,
+                onValueChange = onToggleHistory
+            ),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Save optional trip summaries", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Off by default. Summaries store aggregate distances and durations only, retained for ${state.retentionDays} days.",
+                    text = "Off by default. Saves trip times, distances and navigation quality for ${state.retentionDays} days. No route coordinates.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
             Switch(
-                modifier = Modifier.semantics { contentDescription = "Save optional trip summaries" },
                 checked = state.historyEnabled,
-                onCheckedChange = onToggleHistory
+                onCheckedChange = null
             )
         }
 
@@ -148,7 +151,7 @@ fun HistorySettingsScreen(
         Text("Offline Notices & Credits", style = MaterialTheme.typography.titleMedium)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             NoticeType.entries.forEach { noticeType ->
-                OutlinedButton(onClick = { onSelectNotice(noticeType) }) {
+                OutlinedButton(onClick = { onSelectNotice(noticeType) }, modifier = Modifier.fillMaxWidth()) {
                     Text(noticeType.title)
                 }
             }

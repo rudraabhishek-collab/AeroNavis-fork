@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -84,8 +85,16 @@ def _validate_consent(manifest: dict[str, Any]) -> None:
         raise ConsentError("Missing consent_eligibility block")
     if consent.get("consent_granted") is not True:
         raise ConsentError("Archive rejected: consent_granted is not true")
-    if not consent.get("consent_ref_id") or not consent.get("retention_expiry_utc"):
-        raise ConsentError("Archive rejected: missing consent_ref_id or retention_expiry_utc")
+    ref = consent.get("consent_ref_id")
+    expiry = consent.get("retention_expiry_utc")
+    if not isinstance(ref, str) or not ref.strip() or not isinstance(expiry, str):
+        raise ConsentError("Missing consent reference or expiry")
+    try:
+        until = datetime.fromisoformat(expiry.removesuffix("Z") + "+00:00" if expiry.endswith("Z") else expiry)
+    except ValueError:
+        raise ConsentError("Invalid consent expiry") from None
+    if until.tzinfo is None or until <= datetime.now(timezone.utc):
+        raise ConsentError("Expired consent or missing time zone")
 
 
 def read_trip_archive(
@@ -111,7 +120,7 @@ def read_trip_archive(
         raise InvalidStreamRecordError("Missing or empty drive_id")
 
     if seen_drive_ids is not None and drive_id in seen_drive_ids:
-        raise DuplicateDriveIdError(f"Duplicate drive_id rejected: {drive_id}")
+        raise DuplicateDriveIdError("Duplicate drive_id rejected")
 
     _validate_consent(manifest)
 
@@ -127,6 +136,9 @@ def read_trip_archive(
         if required not in streams_meta:
             raise MissingStreamError(f"Required stream missing from manifest: {required}")
 
+    inventory = manifest.get("channel_inventory")
+    if not isinstance(inventory, dict):
+        raise InvalidStreamRecordError("Missing channel inventory")
     parsed_streams: dict[str, list[dict[str, Any]]] = {}
     for stream_name, meta in streams_meta.items():
         if stream_name in parsed_streams:
@@ -139,6 +151,12 @@ def read_trip_archive(
         if actual_sha != meta.get("sha256"):
             raise ChecksumMismatchError(f"SHA-256 mismatch for stream '{stream_name}'")
 
+        channel = inventory.get(stream_name)
+        if stream_name in REQUIRED_STREAMS:
+            units = {"accel": "m/s^2", "gyro": "rad/s", "gnss": "deg"}[stream_name]
+            frames = ("WGS84",) if stream_name == "gnss" else ("PHONE", "VEHICLE_FLU")
+            if not isinstance(channel, dict) or channel.get("units") != units or channel.get("frame") not in frames:
+                raise InvalidStreamRecordError("Invalid channel units or reference frame")
         records: list[dict[str, Any]] = []
         visited_epochs: set[str] = set()
         current_epoch = None
@@ -158,6 +176,12 @@ def read_trip_archive(
                 visited_epochs.add(epoch)
                 current_epoch = epoch
                 last_ts = -1
+            if stream_name in REQUIRED_STREAMS and (
+                rec.get("source") != stream_name.upper()
+                or rec.get("units") != channel["units"]
+                or rec.get("frame") != channel["frame"]
+            ):
+                raise InvalidStreamRecordError("Stream does not match its declared channel")
             if rec.get("units") not in ALLOWED_UNITS:
                 raise InvalidStreamRecordError(f"Invalid units in '{stream_name}'")
             ts = rec.get("measurement_time_ns")

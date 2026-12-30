@@ -2,7 +2,7 @@
 gradle.beforeProject { p ->
     if (p.path != ':trip-coordinator-tests') return
     p.afterEvaluate {
-        p.kotlin.sourceSets.test.kotlin.srcDirs('../../release/src', '../../../core/navigation/src/test/kotlin')
+        p.kotlin.sourceSets.test.kotlin.srcDirs('../../../core/navigation/src/test/kotlin')
         p.kotlin.sourceSets.test.kotlin.include('com/aeronavis/app/trip/assistance/**')
         p.tasks.register('releaseJourney', Exec) {
             dependsOn p.tasks.testClasses

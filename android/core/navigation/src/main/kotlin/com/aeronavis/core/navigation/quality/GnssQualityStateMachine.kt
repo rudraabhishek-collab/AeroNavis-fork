@@ -53,6 +53,11 @@ class GnssQualityStateMachine(
                 state = FixQualityState.OUTAGE
                 reason = QualityReasonCode.RENEWED_LOSS
                 recoveryCount = 0
+            } else if (state == FixQualityState.GOOD || state == FixQualityState.DEGRADED) {
+                // A rejected fix may lower confidence, but never refresh the position clock.
+                state = FixQualityState.DEGRADED
+                reason = if (horizAccuracyM > config.maxGoodAccuracyM)
+                    QualityReasonCode.ACCURACY_DEGRADED else QualityReasonCode.SPIKE_REJECTED
             }
             return tick(nowNs)
         }

@@ -28,6 +28,17 @@ def fixture_wav(rate=16000, silent=False):
 
 
 class MatrixTests(unittest.IsolatedAsyncioTestCase):
+    def test_android_pcm_contract_strips_optional_wav_chunks(self):
+        pcm = base64.b64decode(fixture_wav())
+        # A legal RIFF metadata chunk changes the data offset. Android accepts
+        # only a canonical 44-byte header and the validated PCM frames.
+        chunk = b"JUNK" + (4).to_bytes(4, "little") + b"info"
+        extra = pcm[:4] + (len(pcm) - 8 + len(chunk)).to_bytes(4, "little") + pcm[8:36] + chunk + pcm[36:]
+        body = json.dumps({"audios": [base64.b64encode(extra).decode()]}).encode()
+        output = proxy._response(bytearray(body), "audios")
+        self.assertEqual(base64.b64decode(output["audios"][0])[:44], pcm[:44])
+        self.assertEqual(base64.b64decode(output["audios"][0])[44:], pcm[44:])
+
     async def asyncSetUp(self):
         self.enterContext(patch.dict("os.environ", {"VOICE_GATEWAY_TOKEN": "x" * 32}))
         self.enterContext(patch.object(proxy, "_calls", proxy.deque()))

@@ -6,6 +6,8 @@ import android.Manifest.permission.POST_NOTIFICATIONS
 import android.app.NotificationManager
 import android.os.Build
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
@@ -37,6 +39,9 @@ class TripServiceDeviceTest {
         ui.waitUntil(10000) {
             ui.onAllNodesWithText("Save optional trip summaries").fetchSemanticsNodes().isNotEmpty()
         }
+        val toggle = ui.onNode(isToggleable() and hasText("Save optional trip summaries") and
+            hasText("Off by default", substring = true))
+        toggle.performScrollTo().assertExists()
         ui.onNodeWithText("Back").performClick()
         ui.onNodeWithText("Trip history and privacy").assertExists()
     }
