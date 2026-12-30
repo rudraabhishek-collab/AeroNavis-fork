@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import sys
@@ -250,10 +251,20 @@ class ExportCompatibilityTests(unittest.TestCase):
 
     def test_frozen_checkpoint_matches_issue_39_digest(self) -> None:
         model_cfg = json.loads(MODEL_CONFIG_PATH.read_text(encoding="utf-8"))
-        _model, digest = build_frozen_checkpoint(
+        model, digest = build_frozen_checkpoint(
             model_cfg, self.export_cfg["expected_source_checkpoint_sha256_issue_39"]
         )
         self.assertEqual(digest, self.export_cfg["expected_source_checkpoint_sha256_issue_39"])
+        payload = model.head_weight.astype("<f8").tobytes() + model.head_bias.astype("<f8").tobytes()
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), digest)
+
+    def test_frozen_checkpoint_rejects_wrong_digest_and_training_drift(self) -> None:
+        cfg = json.loads(MODEL_CONFIG_PATH.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(RuntimeError, "digest mismatch"):
+            build_frozen_checkpoint(cfg, "0" * 64)
+        cfg["learning_rate"] *= 2
+        with self.assertRaisesRegex(RuntimeError, "training diverged"):
+            build_frozen_checkpoint(cfg, self.export_cfg["expected_source_checkpoint_sha256_issue_39"])
 
     @unittest.skipUnless(
         importlib.util.find_spec("tensorflow") is not None

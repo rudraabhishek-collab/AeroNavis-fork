@@ -23,7 +23,7 @@ python ml/scripts/export/export_litert.py \
 ```
 
 This deterministically:
-1. Reconstructs the frozen `#38`/`#39` `CausalSpeedChangeTCN` checkpoint (`seed=42`) and asserts its exact SHA-256 (`18a619f1dd57199898db872a4edc480ecd7381a4ca8be7303f6f6b7a7a19ec0b`).
+1. Replays synthetic head training with seed 42 and checks agreement with `ml/configs/synthetic_head_issue39.json` (relative tolerance 1e-12, absolute tolerance 1e-14 for floating-point reduction differences). Exports the reference head only after verifying its exact little-endian float64 weight and bias SHA-256 (`18a619f1dd57199898db872a4edc480ecd7381a4ca8be7303f6f6b7a7a19ec0b`).
 2. Builds disjoint synthetic `train`, `calibration`, and `sealed_test` splits (`verify_no_holdout_leakage()` blocks `sealed_test`; normalization and INT8 representative calibration use `train` windows only).
 3. Exports `tcn_speed_change_v1_float32.tflite` first (`TFLITE_BUILTINS`), then `tcn_speed_change_v1_int8.tflite` (`TFLITE_BUILTINS_INT8`, INT8 input/output) calibrated strictly on `train` windows.
 4. Loads both artifacts in `ai_edge_litert.interpreter.Interpreter`:
