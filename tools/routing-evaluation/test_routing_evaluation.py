@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from evaluate_routing import (  # noqa: E402
+from evaluate_routing import (
     OfflineCarRouter,
     check_candidate_disqualification,
 )

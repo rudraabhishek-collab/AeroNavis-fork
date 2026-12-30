@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pack_builder import (  # noqa: E402
+from pack_builder import (
+    REQUIRED_ASSETS,
     ChecksumMismatchError,
     IncompatiblePackError,
     MissingAssetError,
-    REQUIRED_ASSETS,
     SignatureError,
     TestHmacSigner,
     build_deterministic_pack,

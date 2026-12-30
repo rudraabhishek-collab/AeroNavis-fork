@@ -1,8 +1,9 @@
 from dataclasses import replace
-import numpy as np
-from unittest import TestCase
-from tempfile import TemporaryDirectory
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+import numpy as np
 
 from ml.src.data.splits import partition_drives
 from ml.src.data.windows.sequences import Window

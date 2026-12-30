@@ -18,7 +18,7 @@ import kotlin.math.cos
 
 internal data class PackId(val region: String, val version: String, val digest: String)
 internal enum class Stage { ACQUIRING, ROUTING, GUIDING, PAUSED, REROUTING, ARRIVED, STOPPED }
-internal enum class Pause { WEAK, POSITION, AMBIGUOUS, OFF_ROUTE, NO_ROUTE, REGION }
+internal enum class Pause { ARRIVAL_CHECK, WEAK, POSITION, AMBIGUOUS, OFF_ROUTE, NO_ROUTE, REGION }
 
 internal data class Journey(
     val tripId: String,
@@ -45,6 +45,7 @@ internal data class Journey(
             Stage.ARRIVED -> Condition.ARRIVED
             Stage.STOPPED -> Condition.STOPPED
             Stage.PAUSED -> when (reason) {
+                Pause.ARRIVAL_CHECK -> Condition.CONFIRMING_ARRIVAL
                 Pause.WEAK -> Condition.WEAK
                 Pause.AMBIGUOUS -> Condition.FORK
                 Pause.OFF_ROUTE -> Condition.OFF_ROUTE
@@ -117,6 +118,7 @@ internal class TripCoordinator(
     private data class Cue(val request: Long, val index: Int, val text: String)
     private val startedAt = now()
     private var lastObservation = -1L
+    private var lastCallbackTime = -1L
     private var road: String? = null
     private var consecutive = 0
     private var failedOrigin: String? = null
@@ -146,12 +148,17 @@ internal class TripCoordinator(
 
     fun location(time: Long, latitude: Double, longitude: Double, accuracy: Double,
         declination: Double? = null, speed: Double? = null, course: Double? = null) {
-        if (stopped || mutable.value.stage == Stage.ARRIVED || time <= lastObservation) return
+        if (stopped || mutable.value.stage == Stage.ARRIVED || time <= lastCallbackTime) return
         if (!authorized() || time < startedAt || !fresh(time) || latitude !in -90.0..90.0 || longitude !in -180.0..180.0 ||
             !accuracy.isFinite() || accuracy <= 0
         ) return pause(Pause.POSITION)
+        // Older callbacks cannot restore guidance after a newer weak fix.
+        // Keep the accepted observation clock separate for outage detection.
+        lastCallbackTime = time
         motion.reportSpeed(speed)
         if (accuracy > quality.maxGoodAccuracyM) {
+            estimator.rejectWeakFix(time, accuracy, now)
+            motion.anchor(estimator.uiPoseFlow.value, null)
             return pause(if (mutable.value.lastFix == null) Pause.POSITION else Pause.WEAK)
         }
         if (!plan.healthy()) return pause(Pause.REGION)
@@ -220,6 +227,14 @@ internal class TripCoordinator(
             if (policy.permitsReroute(true, consecutive)) dispatch(node, time, Purpose.REROUTE)
             return
         }
+        // A single erroneous fix at the last junction must not terminate the
+        // trip. Preserve the route, but remove the previous spoken/displayed cue.
+        if (index == route.geometryNodes.lastIndex && consecutive < quality.recoveryRequiredFixes) {
+            cancelTranslation()
+            mutable.value = current.copy(stage = Stage.PAUSED, reason = Pause.ARRIVAL_CHECK,
+                instruction = null, translation = null, nextDistanceM = null)
+            return
+        }
         // Use actual diagram coordinates for the uncertainty check. Pilot edge costs
         // are synthetic and must never be compared to a GNSS error in metres.
         val fraction = candidateRoad.fraction
@@ -236,7 +251,7 @@ internal class TripCoordinator(
             return
         }
         if (current.stage == Stage.PAUSED && consecutive < quality.recoveryRequiredFixes) {
-            mutable.value = current
+            mutable.value = if (current.reason == Pause.ARRIVAL_CHECK) current.copy(reason = Pause.POSITION) else current
             return
         }
         guide(route, index, current, fraction)
@@ -247,12 +262,14 @@ internal class TripCoordinator(
         progress = index
         val instruction = route.maneuvers.getOrNull(index)?.instruction
         // The fixture only supplies satellite fixes. No mounted sensor contributes to this cue.
+        val reliable = current.lastReliableNs?.let(::fresh) == true && estimator.uiPoseFlow.value.authorizesExactManeuver
         val decision = policy.evaluate(GuidancePolicyInput(
-            fixReliable = current.lastReliableNs?.let(::fresh) == true && estimator.uiPoseFlow.value.authorizesExactManeuver,
+            fixReliable = reliable,
             sensorTimingValid = false, mountValid = false, satelliteOnly = true,
             candidateManeuvers = listOfNotNull(instruction), networkAvailable = false
         ))
-        val arrived = index == route.geometryNodes.lastIndex && current.lastReliableNs?.let(::fresh) == true
+        val arrived = index == route.geometryNodes.lastIndex && reliable &&
+            consecutive >= quality.recoveryRequiredFixes
         val next = decision.instructionToShow?.takeIf { !arrived && decision.mode == GuidanceMode.ACTIVE }
             ?.let { Cue(route.requestId, index, it) }
         if (next != cue) cancelTranslation()
@@ -322,7 +339,10 @@ internal class TripCoordinator(
     internal fun complete(ticket: Ticket, reply: Reply?) {
         val request = ticket.request
         if (stopped || ticket != pending || mutable.value.pending != request.requestId) return
-        val route = reply?.route
+        // Snapshot worker-owned collections before checking or publishing any cue.
+        val route = reply?.route?.let {
+            it.copy(geometryNodes = it.geometryNodes.toList(), maneuvers = it.maneuvers.toList())
+        }
         if (reply != null && (reply.pack != plan.pack || route?.tripId != id ||
                 route.requestId != request.requestId || route.regionVersion != plan.pack.version)) return
         pending = null

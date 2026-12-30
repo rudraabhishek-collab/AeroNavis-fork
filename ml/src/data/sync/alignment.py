@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from bisect import bisect_right
 from collections import Counter
@@ -104,7 +105,7 @@ def _epoch(imu, source, multiplier, policy):
         "reference_valid": [valid(t) for t in mapped],
         "truth_valid": {name: [valid(t) for t in times] for name, times in imu.items()},
         "imu_gap_count": {
-            name: sum(b - a > 25_000_000 for a, b in zip(times, times[1:]))
+            name: sum(b - a > 25_000_000 for a, b in itertools.pairwise(times))
             for name, times in imu.items()
         },
         "duration_ns": end - begin,

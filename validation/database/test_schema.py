@@ -40,10 +40,10 @@ class LocalContract(unittest.TestCase):
                         "generation=generation+1,updated_at_ms=updated_at_ms+1", (enabled,))
 
     def save(self, connection=None, **changes):
-        data = dict(session_id="s", mode="car", start_utc_ms=500, elapsed_ms=500,
-                    tracked_m=10, estimated_m=2, unknown_ms=400, outage_ms=450,
-                    max_bound_m=None, end_reason="completed", consent_generation=1,
-                    created_at_ms=1000, updated_at_ms=1000, expires_at_ms=1000+TTL)
+        data = {"session_id": "s", "mode": "car", "start_utc_ms": 500, "elapsed_ms": 500,
+                    "tracked_m": 10, "estimated_m": 2, "unknown_ms": 400, "outage_ms": 450,
+                    "max_bound_m": None, "end_reason": "completed", "consent_generation": 1,
+                    "created_at_ms": 1000, "updated_at_ms": 1000, "expires_at_ms": 1000+TTL}
         data.update(changes)
         fields = ",".join(data)
         params = ",".join(":"+key for key in data)
@@ -104,8 +104,8 @@ class LocalContract(unittest.TestCase):
 
     def test_summary_constraints_and_expiry(self):
         self.consent(1)
-        for bad in [dict(estimated_m=11), dict(unknown_ms=501), dict(max_bound_m=-1),
-                    dict(outage_ms=501), dict(expires_at_ms=1001+TTL)]:
+        for bad in [{"estimated_m": 11}, {"unknown_ms": 501}, {"max_bound_m": -1},
+                    {"outage_ms": 501}, {"expires_at_ms": 1001+TTL}]:
             with self.assertRaises(sqlite3.IntegrityError):
                 self.save(**bad)
         self.save()

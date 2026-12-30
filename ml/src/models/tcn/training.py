@@ -59,8 +59,8 @@ def fit_head(windows: list[Window], manifest: dict, destination: Path,
             mae += float(np.abs(y-mu).sum())
             baseline += float(np.abs(y).sum())
         count = len(splits["calibration"])
-        metrics = dict(epoch=epoch, train_nll=train, calibration_nll=nll/count,
-                       mae_mps=mae/count, zero_change_mae_mps=baseline/count)
+        metrics = {"epoch": epoch, "train_nll": train, "calibration_nll": nll/count,
+                       "mae_mps": mae/count, "zero_change_mae_mps": baseline/count}
         if not all(math.isfinite(v) for v in metrics.values()):
             raise ValueError("Non-finite training result")
         history.append(metrics)
@@ -69,8 +69,8 @@ def fit_head(windows: list[Window], manifest: dict, destination: Path,
         elif epoch - best[1] >= patience:
             break
 
-    report = dict(config=cfg, normalization=stats, best_epoch=best[1], history=history,
-                  status="EXPERIMENT_ONLY", sealed_evaluated=False)
+    report = {"config": cfg, "normalization": stats, "best_epoch": best[1], "history": history,
+                  "status": "EXPERIMENT_ONLY", "sealed_evaluated": False}
     with destination.open("xb") as stream:
         np.savez(stream, head_weight=best[2], head_bias=best[3],
                  metadata=json.dumps(report, sort_keys=True, allow_nan=False))

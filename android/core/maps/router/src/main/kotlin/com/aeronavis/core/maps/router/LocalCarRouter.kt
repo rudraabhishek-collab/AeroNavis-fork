@@ -21,6 +21,9 @@ class LocalCarRouter(
     private fun forbidden(previous: String, via: String, next: String) =
         ("$previous->$via" to "$via->$next") in bannedTurns
 
+    private fun GraphEdge.toManeuver() =
+        Maneuver("Proceed from $from to $to", distanceM, from, to)
+
     /** Check the worker reply against this graph, including parallel edge costs. */
     fun accepts(request: RouteRequest, result: RouteResult): Boolean {
         val path = result.geometryNodes
@@ -32,9 +35,10 @@ class LocalCarRouter(
 
         var distance = 0.0
         for ((i, step) in result.maneuvers.withIndex()) {
-            if (step.fromNode != path[i] || step.toNode != path[i + 1] || step.instruction.isBlank()) return false
+            if (step.fromNode != path[i] || step.toNode != path[i + 1]) return false
             if (i > 0 && forbidden(path[i - 1], path[i], path[i + 1])) return false
-            if (adj[path[i]].orEmpty().none { it.to == step.toNode && it.distanceM == step.distanceM }) return false
+            // Guidance and speech must use the same instruction as the pinned graph.
+            if (adj[path[i]].orEmpty().none { it.to == step.toNode && it.toManeuver() == step }) return false
             distance += step.distanceM
         }
         // The local router accumulates these same doubles in traversal order.
@@ -85,9 +89,7 @@ class LocalCarRouter(
         val goal = end ?: return RouteResult(request.tripId, request.requestId, request.regionVersion, RouteStatus.DISCONNECTED)
         val arrivals = generateSequence(goal) { prev[it] }.toList().asReversed()
         val path = arrivals.map { it.node }
-        val maneuvers = arrivals.mapNotNull { it.via }.map {
-            Maneuver("Proceed from ${it.from} to ${it.to}", it.distanceM, it.from, it.to)
-        }
+        val maneuvers = arrivals.mapNotNull { it.via?.toManeuver() }
         return RouteResult(
             tripId = request.tripId,
             requestId = request.requestId,

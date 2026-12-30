@@ -30,6 +30,7 @@ enum class Condition(val label: String, val message: String) {
     NO_ROUTE("Guidance paused", "No route available"),
     REGION("Guidance paused", "Map unavailable"),
     REROUTING("Rerouting", "Finding a new route"),
+    CONFIRMING_ARRIVAL("Guidance paused", "Checking arrival"),
     ARRIVED("Arrived", "Destination reached"),
     STOPPED("Stopped", "Trip ended")
 }
@@ -78,7 +79,7 @@ fun DriveFrame.present(nowNs: Long, timeoutNs: Long): DrivingView {
         Condition.GOOD -> if (age == null || age >= timeoutNs || instruction.isNullOrBlank() ||
             path.size < 2) Condition.LOST else condition
         Condition.ESTIMATED -> if (bounded == null || fix == null) Condition.LOST else condition
-        Condition.WEAK -> if (age != null && age >= timeoutNs) Condition.LOST else condition
+        Condition.CONFIRMING_ARRIVAL, Condition.WEAK -> if (age != null && age >= timeoutNs) Condition.LOST else condition
         else -> condition
     }
     val marker = when {

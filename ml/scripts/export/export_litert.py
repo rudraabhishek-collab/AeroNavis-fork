@@ -26,7 +26,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "ml" / "scripts" / "car-experiments"))
 
-from ml.scripts.export.compatibility import (  # noqa: E402
+from run_ledger import verify_no_holdout_leakage
+
+from ml.scripts.export.compatibility import (
     EXPECTED_CHANNELS,
     EXPECTED_OUTPUT_NAMES,
     PREPROCESSING_VERSION,
@@ -41,8 +43,7 @@ from ml.scripts.export.compatibility import (  # noqa: E402
     quantize_int8,
     validate_compatibility_manifest,
 )
-from ml.src.models.tcn.causal_tcn import CausalSpeedChangeTCN  # noqa: E402
-from run_ledger import verify_no_holdout_leakage  # noqa: E402
+from ml.src.models.tcn.causal_tcn import CausalSpeedChangeTCN
 
 GRAVITY_MPS2 = 9.80665
 SEQ_LEN = 200
@@ -69,13 +70,23 @@ def build_frozen_checkpoint(model_cfg: dict[str, Any], expected_sha256: str) -> 
     y_train = rng.normal(0.0, 1.0, size=(4,))
     model.train_step_head(x_train, y_train, lr=float(model_cfg["learning_rate"]))
 
-    checkpoint_sha256 = hashlib.sha256(
-        model.head_weight.tobytes() + model.head_bias.tobytes()
-    ).hexdigest()
+    # BLAS reductions can differ by a few ULPs across CPUs. Check training
+    # numerically, but export only the exact, digest-verified #39 head.
+    frozen = _load_json(REPO_ROOT / "ml/configs/synthetic_head_issue39.json")
+    weight = np.asarray(frozen["head_weight"], dtype="<f8")
+    bias = np.asarray(frozen["head_bias"], dtype="<f8")
+    checkpoint_sha256 = hashlib.sha256(weight.tobytes() + bias.tobytes()).hexdigest()
     if checkpoint_sha256 != expected_sha256:
         raise RuntimeError(
             f"Frozen checkpoint digest mismatch: got {checkpoint_sha256}, expected {expected_sha256}"
         )
+    for trained, reference in ((model.head_weight, weight), (model.head_bias, bias)):
+        if trained.shape != reference.shape or not np.allclose(
+            trained, reference, rtol=1e-12, atol=1e-14
+        ):
+            raise RuntimeError("Synthetic training diverged from frozen checkpoint")
+    model.head_weight[...] = weight
+    model.head_bias[...] = bias
     return model, checkpoint_sha256
 
 

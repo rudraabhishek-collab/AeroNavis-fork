@@ -1,5 +1,7 @@
 # Device accessibility and navigation privacy audit · #57
 
+**Local follow-up on 9976d9e plus changes.** The history row now has one accessible toggle and the notice controls use the available width. Host tests enforce visibility, callback counts and notice completion. See the [current validation report](../../reports/AERONAVIS_TEST_AND_ACCURACY_VALIDATION.md). The original screenshots, CSV files and environment notes below are historical. Physical review is still required.
+
 **Field-test decision — HOLD.** Initially reviewed `fab9b29` and reproduced the shared evidence on clean `develop` at `7f86f3d` on 2026-12-28. Relates to #57. This is a component audit. Android device approval, private privacy review and peer sign-off remain open. Do not use these results as clearance for #58 or #62.
 
 ## Coverage and evidence

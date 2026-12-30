@@ -67,6 +67,6 @@ class ArchiveSyncTests(unittest.TestCase):
         self.assertNotIn("consent", output.read_text())
         if os.name == "posix":
             self.assertEqual(output.stat().st_mode & 0o077, 0)
-        rerun = subprocess.run(command, cwd=ROOT, capture_output=True)
+        rerun = subprocess.run(command, cwd=ROOT, capture_output=True, check=False)
         self.assertNotEqual(rerun.returncode, 0)
         self.assertNotIn(str(self.folder).encode(), rerun.stderr)

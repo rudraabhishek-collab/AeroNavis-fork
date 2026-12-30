@@ -2,6 +2,17 @@
 
 ## Current working tree · HOLD
 
+See the [latest validation record](../../../docs/reports/AERONAVIS_TEST_AND_ACCURACY_VALIDATION.md) and [publication blockers](../../../docs/release/PUBLICATION_BLOCKERS.md). The app enables release host tests explicitly. The coordinator suite consumes the same eligibility table as the offline audit. Run the following from android after assembly with ANDROID_HOME set to the SDK containing Build Tools 36.0.0.
+
+```sh
+python3 app/release/check_baseline.py app/build/outputs/apk/debug/*.apk
+python3 app/release/check_baseline.py --release app/build/outputs/apk/release/*.apk
+```
+
+The second command inspects the compiled manifest, offline notice bytes and release asset allowlist. It intentionally rejects unreviewed additions, including the pilot packs. It does not qualify a signer, certify backup behavior or establish that navigation works. The hash manifests below describe earlier candidates only.
+
+## Historical build review
+
 The previous candidate record below remains historical. The cc1857a-based working tree built a debug APK and an unsigned release APK. See the [validation record](../../../docs/reports/AERONAVIS_TEST_AND_ACCURACY_VALIDATION.md) for commands and SHA-256. Use `shasum -a 256 -c android/app/release/remediation-inputs.sha256` from the root. The older inputs.sha256 diverges on the app build, guidance limits and privacy notice. This new manifest covers the same ten inputs only. It does not attest to a complete signed build.
 
 On an isolated offline Android 11 ARM emulator, installed pilot-1 then pilot-2. The active synthetic manifest digests were respectively `04eb19e5d985c8a72f1087720ebe31b1909b72998d7b573e584d0bf821f2ae5c` and `88ac095d5f99dea464b2b5534b903d71a82f5f38db4ba4d38cbc1a18e3cb090c`. Stopped the app, moved the disposable pilot-2 search index aside, and reopened offline. Region management reported Ready offline for pilot-1. The three instrumentation tests passed again. The sequence-floor guarantee was exercised by repository tests, not independently queried on the emulator. No signed release was installed. No public rollout, provider traffic or physical validation is authorized by this evidence.

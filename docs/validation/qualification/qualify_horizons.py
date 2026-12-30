@@ -17,10 +17,10 @@ Implements FR-009 / SM-1 / SM-2 / SM-3 qualification rules:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
 import random
-from typing import Iterable, Sequence
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
 ROUTINE_RECOVERY_MAX_P95_M = 2.0
 ABSOLUTE_60S_MAX_P95_M = 20.0

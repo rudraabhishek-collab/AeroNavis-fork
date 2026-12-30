@@ -13,6 +13,9 @@ class GnssQualityStateMachineTest {
 
         // Rejected callbacks arrive at 2s and 4s — outage timer must still fire
         sm.onObservation(2_000_000_000L, 2_000_000_000L, acceptedByGate = false, horizAccuracyM = 3.0)
+        assertEquals(FixQualityState.DEGRADED, sm.currentStatus().state)
+        assertEquals(QualityReasonCode.SPIKE_REJECTED, sm.currentStatus().reasonCode)
+        assertEquals(1_000_000_000L, sm.currentStatus().lastAcceptedObsTimeNs)
         val status = sm.onObservation(4_000_000_000L, 4_000_000_000L, acceptedByGate = false, horizAccuracyM = 3.0)
         assertEquals(FixQualityState.OUTAGE, status.state)
         assertEquals(QualityReasonCode.FRESHNESS_TIMEOUT, status.reasonCode)

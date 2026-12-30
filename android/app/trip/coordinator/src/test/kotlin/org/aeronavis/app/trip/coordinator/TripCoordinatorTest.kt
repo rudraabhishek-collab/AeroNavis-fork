@@ -201,6 +201,8 @@ class TripCoordinatorTest {
         fix("C")
         assertEquals(Stage.GUIDING, state.value.stage)
         fix("A")
+        assertEquals(Condition.CONFIRMING_ARRIVAL, state.value.drivingView(clock).condition)
+        repeat(2) { fix("A") }
         assertEquals(Stage.ARRIVED, state.value.stage)
         trips.stop(id)
         assertTrue(detached)
@@ -292,6 +294,32 @@ class TripCoordinatorTest {
         owner.stop {}
     }
 
+    @Test fun weakFixSuppressesGoodStatusAndCannotBeReplacedByOlderFixes() = journey { plan ->
+        val owner = TripCoordinator("weak", plan, control, { clock }, { true })
+        try {
+            owner.observe("C")
+            owner.state.first { it.stage == Stage.GUIDING }
+            val point = fixes.getValue("C")
+            clock += 1_000_000_000L
+            owner.location(clock, point.latitude, point.longitude, 40.0)
+            assertEquals(Condition.WEAK, owner.state.value.drivingView(clock).condition)
+            assertEquals(FixQualityState.DEGRADED, owner.qualityState())
+            for (delay in listOf(3L, 2L, 1L, 0L)) {
+                owner.location(clock - delay, point.latitude, point.longitude, 4.0)
+            }
+            assertEquals(Pause.WEAK, owner.state.value.reason)
+            assertNull(owner.state.value.instruction)
+            clock += 2_000_000_000L
+            owner.tick()
+            assertEquals(FixQualityState.OUTAGE, owner.qualityState())
+            owner.observe("C")
+            assertEquals(Stage.GUIDING, owner.state.value.stage)
+        } finally {
+            owner.stop {}
+            released.await()
+        }
+    }
+
     @Test fun unreliablePoseLostPackAndFailedRerouteWithholdInstructions() = journey { plan ->
         var available = true
         val guarded = plan.copy(healthy = { available }, calculate = { ticket ->
@@ -304,6 +332,9 @@ class TripCoordinatorTest {
         assertEquals(Pause.POSITION, owner.state.value.reason)
         owner.location(clock, pt.latitude, pt.longitude, 90.0)
         assertEquals(Pause.POSITION, owner.state.value.reason)
+        owner.location(clock, 0.0, 0.0, 4.0)
+        assertEquals(Pause.POSITION, owner.state.value.reason) // repeated timestamp
+        clock++
         owner.location(clock, 0.0, 0.0, 4.0)
         assertEquals(Pause.AMBIGUOUS, owner.state.value.reason)
         owner.observe("C")
@@ -491,6 +522,25 @@ class TripCoordinatorTest {
         }
     }
 
+    @Test fun alteredInstructionCannotReachGuidance() = journey { plan ->
+        val corrupt = plan.copy(calculate = { ticket ->
+            val reply = plan.calculate(ticket)
+            val leg = reply.route.maneuvers.single().copy(instruction = "Make a U-turn")
+            reply.copy(route = reply.route.copy(maneuvers = listOf(leg)))
+        })
+        val owner = TripCoordinator("cue", corrupt, control, { clock }, { true })
+        try {
+            owner.observe("C")
+            val result = owner.state.first { it.stage == Stage.GUIDING || it.reason == Pause.NO_ROUTE }
+            assertEquals(Pause.NO_ROUTE, result.reason)
+            assertNull(result.instruction)
+            assertNull(result.translation)
+        } finally {
+            owner.stop {}
+            released.await()
+        }
+    }
+
     @Test fun routeMustMatchPinnedEdgeCosts() = journey { plan ->
         val corrupt = plan.copy(calculate = { ticket ->
             val reply = plan.calculate(ticket)
@@ -531,11 +581,33 @@ class TripCoordinatorTest {
         }
     }
 
+    @Test fun singleDestinationFixCannotEndTripOrLeaveAnOldTurnVisible() = journey { plan ->
+        val owner = TripCoordinator("destination", plan, control, { clock }, { true })
+        try {
+            owner.observe("C")
+            owner.state.first { it.stage == Stage.GUIDING }
+            owner.observe("A", 1)
+            assertEquals(Stage.PAUSED, owner.state.value.stage)
+            assertNull(owner.state.value.instruction)
+            assertNull(owner.state.value.nextDistanceM)
+            assertFalse(owner.totals(clock).arrived)
+            owner.observe("C")
+            assertEquals(Stage.GUIDING, owner.state.value.stage)
+            owner.observe("A", 2)
+            assertFalse(owner.totals(clock).arrived)
+            owner.observe("A", 1)
+            assertTrue(owner.totals(clock).arrived)
+        } finally {
+            owner.stop {}
+            released.await()
+        }
+    }
+
     @Test fun stopCleanupPreservesArrivalAndPlannedDistance() = journey { plan ->
         val owner = TripCoordinator("history", plan, control, { clock }, { true })
         owner.observe("C")
         owner.state.first { it.stage == Stage.GUIDING }
-        owner.observe("A", 1)
+        owner.observe("A")
         val expected = owner.totals(clock)
         assertTrue(expected.arrived)
         assertNotNull(expected.routeM)

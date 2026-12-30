@@ -6,9 +6,9 @@ import csv
 import math
 import os
 import random
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
 
 import numpy as np
 
@@ -243,8 +243,8 @@ def split_drives_by_session(
     random.Random(seed).shuffle(ordered)
 
     n = len(ordered)
-    n_train = max(1, int(round(n * train_ratio)))
-    n_val = max(1, int(round(n * val_ratio)))
+    n_train = max(1, round(n * train_ratio))
+    n_val = max(1, round(n * val_ratio))
     if n_train + n_val >= n:
         n_train = max(1, n - 2)
         n_val = 1

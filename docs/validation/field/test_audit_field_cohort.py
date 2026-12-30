@@ -56,15 +56,15 @@ class LedgerTests(unittest.TestCase):
         return audit_ledger(self.table + "\n".join(rows))
 
     def test_reconcile_private_reference_intervals(self):
-        segment = dict(
-            start_ms=0,
-            end_ms=20000,
-            accuracy_m=0.5,
-            independent_reference_valid=True,
-            filled_by_phone_under_test=False,
-        )
+        segment = {
+            "start_ms": 0,
+            "end_ms": 20000,
+            "accuracy_m": 0.5,
+            "independent_reference_valid": True,
+            "filled_by_phone_under_test": False,
+        }
         last = dict(segment, start_ms=35000, end_ms=60000)
-        run = dict(duration_ms=60000, intervals=[segment, last])
+        run = {"duration_ms": 60000, "intervals": [segment, last]}
         records = {row.split("|")[1].strip(): run for row in self.rows}
         table = self.table + "\n".join(self.rows)
         self.assertEqual(interval_totals(run), (45, 15))
@@ -75,25 +75,25 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(audit_ledger(table, records)[1])
 
     def test_invalid_intervals_cannot_contribute(self):
-        segment = dict(
-            start_ms=0,
-            end_ms=1000,
-            accuracy_m=0.1,
-            independent_reference_valid=True,
-            filled_by_phone_under_test=False,
-        )
+        segment = {
+            "start_ms": 0,
+            "end_ms": 1000,
+            "accuracy_m": 0.1,
+            "independent_reference_valid": True,
+            "filled_by_phone_under_test": False,
+        }
         for bad in (
-            dict(aborted=True),
-            dict(filled_by_phone_under_test=True),
-            dict(end_ms=1001),
-            dict(start_ms=-1),
+            {"aborted": True},
+            {"filled_by_phone_under_test": True},
+            {"end_ms": 1001},
+            {"start_ms": -1},
         ):
             with self.assertRaises(ValueError):
                 interval_totals(
-                    dict(duration_ms=1000, intervals=[dict(segment, **bad)])
+                    {"duration_ms": 1000, "intervals": [dict(segment, **bad)]}
                 )
         with self.assertRaises(ValueError):
-            interval_totals(dict(duration_ms=1000, intervals=[segment, segment]))
+            interval_totals({"duration_ms": 1000, "intervals": [segment, segment]})
 
     def test_complete_table_reports_gaps(self):
         report, errors = self.audit(self.rows)

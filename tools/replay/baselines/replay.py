@@ -7,7 +7,6 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-
 ALLOWED_MASK_DURATIONS_S = (10, 30, 60, 120)
 
 

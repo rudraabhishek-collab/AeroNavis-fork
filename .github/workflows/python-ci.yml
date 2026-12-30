@@ -23,7 +23,11 @@ jobs:
           cache-dependency-path: |
             backend/sarvam_proxy/requirements.txt
             ml/requirements-export.txt
-      - run: python -m pip install -r backend/sarvam_proxy/requirements.txt -r ml/requirements-export.txt pytest ruff
+      - run: python -m pip install -r backend/sarvam_proxy/requirements.txt -r ml/requirements-export.txt pytest ruff==0.17.8
       - run: python -m pip check
-      - run: ruff check .
+      - run: python -m ruff check .
+      - name: Install FFmpeg for voice format tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - run: python -m pytest -q -ra

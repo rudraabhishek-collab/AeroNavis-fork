@@ -81,6 +81,16 @@ class TripEstimatorOwner(
     fun observe(candidate: com.aeronavis.core.fusion.measurements.GnssCandidate, now: () -> Long): PublishedPose =
         processEvent(EstimatorEvent.GnssFix(sessionId, sessionId, now(), candidate))
 
+    /** A weak fix is quality evidence only. Never seed or correct position from it. */
+    @Synchronized
+    fun rejectWeakFix(time: Long, accuracy: Double, now: () -> Long) {
+        val at = now()
+        if (time <= lastObservationNs || time > at) return
+        lastObservationNs = time
+        qualityMachine.onObservation(at, time, acceptedByGate = false, horizAccuracyM = accuracy)
+        publish(at, EstimatorMode.PAUSED_UNSAFE, poseValid = false, boundM = null)
+    }
+
     /** Expire the published pose even when both sensor streams stop. */
     @Synchronized
     fun tick(nowNs: Long) {

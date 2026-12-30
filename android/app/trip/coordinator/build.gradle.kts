@@ -4,7 +4,7 @@ plugins { kotlin("jvm") }
 kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
     sourceSets.test {
-        kotlin.srcDirs("../../src/main/kotlin", "../../src/debug/kotlin", "../../src/test/kotlin",
+        kotlin.srcDirs("../../release/src", "../../src/main/kotlin", "../../src/debug/kotlin", "../../src/test/kotlin",
             "../../../core/voice/src/main/kotlin", "../../../core/voice/src/test/kotlin",
             "../../../core/fusion/src/main/kotlin", "../../../core/navigation/src/main/kotlin",
             "../../../core/maps/router/src/main/kotlin", "../../../core/sensors/src/main/kotlin")
@@ -37,4 +37,11 @@ tasks.register<Exec>("offlineTest") {
             "org.junit.runner.JUnitCore", "org.aeronavis.app.trip.coordinator.TripCoordinatorTest",
             "com.aeronavis.core.voice.MayuraTranslatorTest")
     }
+}
+
+// The same hold decision must be exercised by ordinary CI and the offline audit.
+tasks.test {
+    val eligibility = rootProject.file("../docs/validation/qualification/eligibility_table.json")
+    inputs.file(eligibility)
+    systemProperty("eligibility", eligibility.absolutePath)
 }

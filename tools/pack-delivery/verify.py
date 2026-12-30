@@ -20,8 +20,8 @@ LIBS = ANDROID / "core/storage/transfer/build/pack-delivery"
 REGION = "in-del-pragati-v1"
 CUT = 731
 sys.path.insert(0, str(HERE.parent / "pack-builder"))
-from pack_builder import TestHmacSigner, build_deterministic_pack  # noqa: E402
-from test_pack_builder import _create_synthetic_inputs  # noqa: E402
+from pack_builder import TestHmacSigner, build_deterministic_pack
+from test_pack_builder import _create_synthetic_inputs
 
 
 def digest(data):
@@ -159,8 +159,7 @@ class Delivery(unittest.TestCase):
             ],
             cwd=self.root,
             check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
         self.origin = ThreadingHTTPServer(("127.0.0.1", 0), Origin)
         self.addCleanup(self.origin.server_close)

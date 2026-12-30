@@ -24,9 +24,9 @@ def build(sequence):
         x, y = (i % 2) * 500, (i // 2) * 300
         roads = [[[x+j, y], [x+j-45, y+300]] for j in (80, 182, 285, 410)]
         roads += [[[x, y+j], [x+500, y+j]] for j in (55, 155, 245)]
-        tile = dict(label=name, position=[x+240, y+139],
-                    park=[x+55, y+62, x+216, y+147], roads=roads)
-        tiles.append(dict(bounds=[x, y, x+500, y+300], content=encode(tile).decode()))
+        tile = {"label": name, "position": [x+240, y+139],
+                    "park": [x+55, y+62, x+216, y+147], "roads": roads}
+        tiles.append({"bounds": [x, y, x+500, y+300], "content": encode(tile).decode()})
     data = json.loads(files["tiles/region_tiles.json"])
     data.update(language="English", tiles=tiles,
                 arterial=[[0, 430], [225, 300], [520, 300], [820, 0]],

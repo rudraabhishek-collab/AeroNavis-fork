@@ -3,4 +3,4 @@
 from .alignment import align_drive
 from .clock import Clock
 
-__all__ = ["align_drive", "Clock"]
+__all__ = ["Clock", "align_drive"]

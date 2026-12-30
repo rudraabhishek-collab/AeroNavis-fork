@@ -72,6 +72,27 @@ class DeviceAudit {
         }
     }
 
+    @Test fun historyConsentIsOneLabelledToggleAtLargeFont() {
+        runDesktopComposeUiTest(width = 360, height = 800) {
+            var enabled by mutableStateOf(false)
+            var changes = 0
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1.6f)) {
+                    MaterialTheme {
+                        HistorySettingsScreen(HistorySettingsUiState(historyEnabled = enabled),
+                            { enabled = it; changes++ }, {}, {}, {})
+                    }
+                }
+            }
+            val toggle = onNode(isToggleable() and hasText("Save optional trip summaries") and
+                hasText("Off by default", substring = true))
+            toggle.assertIsOff().performClick()
+            toggle.assertIsOn()
+            assertEquals(1, changes)
+            onAllNodes(isToggleable()).assertCountEquals(1)
+        }
+    }
+
     @Test fun bundledNotices() {
         val rows = mutableListOf("notice,viewport,font,insetDp,bodyPresent,endReached")
         for (doc in BundledNoticeProvider().loadAllNotices()) {
@@ -94,6 +115,7 @@ class DeviceAudit {
                     waitForIdle()
                     val node = body.fetchSemanticsNode()
                     val endReached = node.positionInRoot.y + node.size.height <= h - 24
+                    assertTrue("Notice body must be visible through its last line", body.isDisplayed() && endReached)
                     rows.add("${doc.type},${w}x$h,$scale,24,${body.isDisplayed()},$endReached")
                 }
             }
@@ -155,7 +177,10 @@ class DeviceAudit {
                         if (search) item.performTextInput("sample") else item.performClick()
                     }
                     waitForIdle()
-                    rows.add(listOf(name, "${w}x$h", scale, inset, label.ifBlank { "(unnamed)" },
+                    assertTrue("Control hidden on $name at $w x $h", item.isDisplayed())
+                    assertEquals("Control callback count on $name", 1, clicks - before)
+                    val csvLabel = label.ifBlank { "(unnamed)" }.replace("\"", "\"\"")
+                    rows.add(listOf(name, "${w}x$h", scale, inset, "\"$csvLabel\"",
                         bounds.width.toInt(), bounds.height.toInt(), touch.width.toInt(), touch.height.toInt(),
                         item.isDisplayed(), clicks-before).joinToString(","))
                 }

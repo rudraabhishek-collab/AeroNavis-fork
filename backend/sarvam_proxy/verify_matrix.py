@@ -37,6 +37,9 @@ class ProbeFailure(Exception):
     """Only fixed diagnostics may be printed."""
 
 
+PROBE_ERRORS = (ProbeFailure, httpx.HTTPError, KeyError, TypeError, ValueError, wave.Error, EOFError)
+
+
 def check(condition, message):
     if not condition:
         raise ProbeFailure(message)
@@ -113,7 +116,7 @@ async def run(codes, formats):
                 audio, text, score = await probe(client, code)
             except StopRun:
                 raise
-            except Exception as exc:
+            except PROBE_ERRORS as exc:
                 print(code, "FAIL", str(exc) if isinstance(exc, ProbeFailure) else type(exc).__name__)
                 failed = True
                 continue
@@ -125,7 +128,7 @@ async def run(codes, formats):
                         print(mime, "PASS", f"{score:.2f}")
                     except StopRun:
                         raise
-                    except Exception as exc:
+                    except (*PROBE_ERRORS, OSError, subprocess.SubprocessError) as exc:
                         print(mime, "FAIL", str(exc) if isinstance(exc, ProbeFailure) else type(exc).__name__)
                         failed = True
     return int(failed)

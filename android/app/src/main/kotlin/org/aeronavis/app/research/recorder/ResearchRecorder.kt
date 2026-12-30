@@ -1,6 +1,13 @@
 package org.aeronavis.app.research.recorder
 
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import java.io.File
+import java.nio.file.Files
+import java.time.Instant
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ArrayBlockingQueue
@@ -109,6 +116,16 @@ class ResearchTripRecorder(
     private val gyroLines = mutableListOf<String>()
     private val gnssLines = mutableListOf<String>()
 
+    private val drivePattern = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+    private val lastSample = mutableMapOf<String, Pair<Long, Long>>()
+    private var imuFrame: String? = null
+
+    private fun validOrder(source: String, boot: String, sequence: Long, time: Long, arrival: Long): Boolean {
+        val last = lastSample[source]
+        return boot == activeSpec?.bootEpoch && sequence >= 0 && time in 0..arrival &&
+            (last == null || (sequence > last.first && time > last.second))
+    }
+
     fun isActive(): Boolean = isRecording.get()
     fun droppedEventCount(): Long = droppedEvents.get()
 
@@ -127,18 +144,21 @@ class ResearchTripRecorder(
         if (consent.consentRefId.isBlank() || consent.custodianId.isBlank()) {
             return RecorderStartResult.Refused("Missing consentRefId or custodianId")
         }
-        if (spec.driveId.isBlank() || spec.bootEpoch.isBlank()) {
+        if (!drivePattern.matches(spec.driveId) || spec.bootEpoch.isBlank()) {
             return RecorderStartResult.Refused("Missing driveId or bootEpoch")
         }
-        if (nowUtcMs >= consent.retentionExpiryUtcMs || consent.retentionExpiryIso.isBlank()) {
+        val expiry = runCatching { Instant.parse(consent.retentionExpiryIso).toEpochMilli() }.getOrNull()
+        if (nowUtcMs !in 0 until consent.retentionExpiryUtcMs || expiry != consent.retentionExpiryUtcMs) {
             return RecorderStartResult.Refused("Consent expired or missing expiry")
         }
 
         val dir = File(stagingRoot, spec.driveId)
-        if (!dir.exists() && !dir.mkdirs()) {
+        if (File(archiveRoot, spec.driveId).exists() || !dir.mkdirs()) {
             return RecorderStartResult.Refused("Private storage unavailable")
         }
 
+        lastSample.clear()
+        imuFrame = null
         accelLines.clear()
         gyroLines.clear()
         gnssLines.clear()
@@ -147,7 +167,7 @@ class ResearchTripRecorder(
         val queue = ArrayBlockingQueue<Runnable>(queueCapacity)
         val thread = Thread {
             try {
-                while (!Thread.currentThread().isInterrupted) {
+                while (true) {
                     val task = queue.take()
                     task.run()
                 }
@@ -173,6 +193,7 @@ class ResearchTripRecorder(
         return RecorderStartResult.Started(spec.driveId)
     }
 
+    @Synchronized
     fun recordImu(sample: ImuRecord, nowUtcMs: Long): Boolean {
         if (!isRecording.get()) return false
         val consent = activeConsent ?: return false
@@ -180,7 +201,18 @@ class ResearchTripRecorder(
             stopAndAbandon()
             return false
         }
+        val units = when (sample.source) {
+            "ACCEL" -> "m/s^2"
+            "GYRO" -> "rad/s"
+            else -> return false
+        }
         val valuesCopy = sample.values.copyOf()
+        if (valuesCopy.size != 3 || !valuesCopy.all { it.isFinite() } ||
+            !sample.accuracy.isFinite() || sample.accuracy < 0 || sample.units != units ||
+            (sample.frame != "PHONE" && sample.frame != "VEHICLE_FLU") ||
+            (imuFrame != null && sample.frame != imuFrame) ||
+            !validOrder(sample.source, sample.bootEpoch, sample.sequence, sample.measurementTimeNs, sample.arrivalTimeNs)
+        ) return false
         val line = buildString {
             append("""{"schema_version":"1.0.0","source":"${escape(sample.source)}",""")
             append(""""boot_epoch":"${escape(sample.bootEpoch)}","sequence":${sample.sequence},""")
@@ -193,12 +225,14 @@ class ResearchTripRecorder(
         val accepted = workerQueue?.offer(Runnable {
             synchronized(targetList) { targetList.add(line) }
         }) ?: false
-        if (!accepted) {
-            droppedEvents.incrementAndGet()
-        }
+        if (accepted) {
+            imuFrame = sample.frame
+            lastSample[sample.source] = sample.sequence to sample.measurementTimeNs
+        } else droppedEvents.incrementAndGet()
         return accepted
     }
 
+    @Synchronized
     fun recordGnss(fix: GnssRecord, nowUtcMs: Long): Boolean {
         if (!isRecording.get()) return false
         val consent = activeConsent ?: return false
@@ -207,6 +241,11 @@ class ResearchTripRecorder(
             return false
         }
         val valuesCopy = fix.values.copyOf()
+        if (valuesCopy.size != 3 || !valuesCopy.all { it.isFinite() } ||
+            valuesCopy[0] !in -90.0..90.0 || valuesCopy[1] !in -180.0..180.0 ||
+            !fix.accuracy.isFinite() || fix.accuracy <= 0 ||
+            !validOrder("GNSS", fix.bootEpoch, fix.sequence, fix.measurementTimeNs, fix.arrivalTimeNs)
+        ) return false
         val line = buildString {
             append("""{"schema_version":"1.0.0","source":"GNSS",""")
             append(""""boot_epoch":"${escape(fix.bootEpoch)}","sequence":${fix.sequence},""")
@@ -217,9 +256,9 @@ class ResearchTripRecorder(
         val accepted = workerQueue?.offer(Runnable {
             synchronized(gnssLines) { gnssLines.add(line) }
         }) ?: false
-        if (!accepted) {
-            droppedEvents.incrementAndGet()
-        }
+        if (accepted) {
+            lastSample["GNSS"] = fix.sequence to fix.measurementTimeNs
+        } else droppedEvents.incrementAndGet()
         return accepted
     }
 
@@ -231,12 +270,15 @@ class ResearchTripRecorder(
     fun stopAndAbandon() {
         isRecording.set(false)
         workerThread?.interrupt()
-        workerThread?.join(2000L)
+        workerThread?.join()
         workerThread = null
         workerQueue = null
         activeConsent = null
         activeSpec = null
         activeStagingDir = null
+        accelLines.clear()
+        gyroLines.clear()
+        gnssLines.clear()
     }
 
     /**
@@ -252,65 +294,91 @@ class ResearchTripRecorder(
 
         isRecording.set(false)
         workerThread?.interrupt()
-        workerThread?.join(5000L)
+        workerThread?.join()
         workerThread = null
         workerQueue = null
 
-        val accelBytes = linesToBytes(accelLines)
-        val gyroBytes = linesToBytes(gyroLines)
-        val gnssBytes = linesToBytes(gnssLines)
+        try {
+            if (accelLines.isEmpty() || gyroLines.isEmpty() || gnssLines.isEmpty()) return false
+            val accelBytes = linesToBytes(accelLines)
+            val gyroBytes = linesToBytes(gyroLines)
+            val gnssBytes = linesToBytes(gnssLines)
 
-        File(stagingDir, "accel.jsonl.enc").writeBytes(cipher.encrypt(accelBytes))
-        File(stagingDir, "gyro.jsonl.enc").writeBytes(cipher.encrypt(gyroBytes))
-        File(stagingDir, "gnss.jsonl.enc").writeBytes(cipher.encrypt(gnssBytes))
+            File(stagingDir, "accel.jsonl.enc").writeBytes(cipher.encrypt(accelBytes))
+            File(stagingDir, "gyro.jsonl.enc").writeBytes(cipher.encrypt(gyroBytes))
+            File(stagingDir, "gnss.jsonl.enc").writeBytes(cipher.encrypt(gnssBytes))
 
-        val manifestJson = buildManifestJson(
-            consent = consent,
-            spec = spec,
-            accelBytes = accelBytes,
-            accelCount = accelLines.size,
-            gyroBytes = gyroBytes,
-            gyroCount = gyroLines.size,
-            gnssBytes = gnssBytes,
-            gnssCount = gnssLines.size
-        )
-        File(stagingDir, "manifest.json.enc").writeBytes(cipher.encrypt(manifestJson.toByteArray(Charsets.UTF_8)))
+            val manifestJson = buildManifestJson(
+                consent = consent,
+                spec = spec,
+                accelBytes = accelBytes,
+                accelCount = accelLines.size,
+                gyroBytes = gyroBytes,
+                gyroCount = gyroLines.size,
+                gnssBytes = gnssBytes,
+                gnssCount = gnssLines.size
+            )
+            File(stagingDir, "manifest.json.enc").writeBytes(cipher.encrypt(manifestJson.toByteArray(Charsets.UTF_8)))
 
-        archiveRoot.mkdirs()
-        val finalDir = File(archiveRoot, spec.driveId)
-        if (finalDir.exists()) finalDir.deleteRecursively()
-        val moved = stagingDir.renameTo(finalDir)
-
-        activeConsent = null
-        activeSpec = null
-        activeStagingDir = null
-        return moved
+            archiveRoot.mkdirs()
+            val finalDir = File(archiveRoot, spec.driveId)
+            Files.move(stagingDir.toPath(), finalDir.toPath())
+            return true
+        } catch (_: java.io.IOException) {
+            return false
+        } finally {
+            stopAndAbandon()
+        }
     }
 
     @Synchronized
     fun exportDecryptedArchive(driveId: String, destinationDir: File, nowUtcMs: Long): Boolean {
+        if (!drivePattern.matches(driveId) || destinationDir.exists()) return false
         val archiveDir = File(archiveRoot, driveId)
-        val encManifest = File(archiveDir, "manifest.json.enc")
-        if (!archiveDir.isDirectory || !encManifest.isFile) {
-            return false // Incomplete or missing archive is unreadable
-        }
-        val manifestBytes = cipher.decrypt(encManifest.readBytes())
-        val manifestStr = manifestBytes.toString(Charsets.UTF_8)
-        // Refuse export if retention expiry has passed (stored in manifest metadata or caller-checked)
-        if (manifestStr.contains(""""consent_granted":false""")) return false
+        val parent = destinationDir.absoluteFile.parentFile ?: return false
+        var staging: File? = null
+        try {
+            val manifest = cipher.decrypt(File(archiveDir, "manifest.json.enc").readBytes())
+            val json = JsonParser.parseString(manifest.toString(Charsets.UTF_8)) as? JsonObject ?: return false
+            val consent = json["consent_eligibility"] as? JsonObject ?: return false
+            val granted = consent["consent_granted"] as? JsonPrimitive ?: return false
+            if (!granted.isBoolean || !granted.asBoolean || json.stringField("drive_id") != driveId) return false
+            val expiry = Instant.parse(consent.stringField("retention_expiry_utc") ?: return false)
+            if (nowUtcMs < 0 || !Instant.ofEpochMilli(nowUtcMs).isBefore(expiry)) return false
+            val streams = json["streams"] as? JsonObject ?: return false
 
-        destinationDir.mkdirs()
-        File(destinationDir, "manifest.json").writeBytes(manifestBytes)
-        for (name in listOf("accel.jsonl", "gyro.jsonl", "gnss.jsonl")) {
-            val encFile = File(archiveDir, "$name.enc")
-            if (!encFile.isFile) return false
-            File(destinationDir, name).writeBytes(cipher.decrypt(encFile.readBytes()))
+            // Keep incomplete exports private. Publish the complete directory in one move.
+            Files.createDirectories(parent.toPath())
+            val temp = Files.createTempDirectory(parent.toPath(), ".export-").toFile()
+            staging = temp
+            for (name in listOf("accel", "gyro", "gnss")) {
+                val data = cipher.decrypt(File(archiveDir, "$name.jsonl.enc").readBytes())
+                val meta = streams[name] as? JsonObject ?: return false
+                if (sha256Hex(data) != meta.stringField("sha256")) return false
+                File(temp, "$name.jsonl").writeBytes(data)
+            }
+            File(temp, "manifest.json").writeBytes(manifest)
+            Files.move(temp.toPath(), destinationDir.toPath())
+            staging = null
+            return true
+        } catch (_: java.io.IOException) {
+            return false
+        } catch (_: java.security.GeneralSecurityException) {
+            return false
+        } catch (_: IllegalArgumentException) {
+            return false
+        } catch (_: JsonParseException) {
+            return false
+        } catch (_: java.time.format.DateTimeParseException) {
+            return false
+        } finally {
+            staging?.deleteRecursively()
         }
-        return true
     }
 
     @Synchronized
     fun withdrawAndDelete(driveId: String) {
+        require(drivePattern.matches(driveId))
         if (activeSpec?.driveId == driveId) {
             stopAndAbandon()
         }
@@ -324,7 +392,11 @@ class ResearchTripRecorder(
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    private fun escape(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"")
+    private fun JsonObject.stringField(key: String): String? =
+        (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.asString
+
+    private val gson = Gson()
+    private fun escape(s: String): String = gson.toJson(s).let { it.substring(1, it.length - 1) }
 
     private fun buildManifestJson(
         consent: RecorderConsentConfig,
@@ -357,8 +429,8 @@ class ResearchTripRecorder(
         |    "retention_expiry_utc": "${escape(consent.retentionExpiryIso)}"
         |  },
         |  "channel_inventory": {
-        |    "accel": {"units": "m/s^2", "frame": "VEHICLE_FLU", "nominal_hz": 100},
-        |    "gyro": {"units": "rad/s", "frame": "VEHICLE_FLU", "nominal_hz": 100},
+        |    "accel": {"units": "m/s^2", "frame": "$imuFrame", "nominal_hz": 100},
+        |    "gyro": {"units": "rad/s", "frame": "$imuFrame", "nominal_hz": 100},
         |    "gnss": {"units": "deg", "frame": "WGS84", "nominal_hz": 1}
         |  },
         |  "streams": {

@@ -149,7 +149,7 @@ class CausalSpeedChangeTCN:
         lr: float = 0.001,
     ) -> dict[str, Any]:
         """Synthetic forward + backward pass updating the output head with Gaussian NLL."""
-        dv_seq, sig_seq, h_seq = self.forward_sequence(x)
+        _dv_seq, _sig_seq, h_seq = self.forward_sequence(x)
         h_last = h_seq[:, :, -1]  # [B, C]
         logits = h_last @ self.head_weight + self.head_bias[None, :]
         mu = logits[:, 0]

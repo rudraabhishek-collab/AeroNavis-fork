@@ -62,7 +62,7 @@ if __name__ == "__main__":
 
 def test_delayed_fix_cannot_leak_or_rewind():
     from tools.replay.baselines.replay import run_constant_velocity
-    late = dict(source="GNSS", measurement_time_ns=0, arrival_time_ns=20, vel_en=[0,0], pos_en=[1,2])
+    late = {"source": "GNSS", "measurement_time_ns": 0, "arrival_time_ns": 20, "vel_en": [0,0], "pos_en": [1,2]}
     fresh = dict(late, measurement_time_ns=10, arrival_time_ns=10, pos_en=[3,4])
     rows = run_constant_velocity([late, fresh], [], [5,10,20])
     assert [r["pos_en"] for r in rows] == [None,[3,4],[3,4]]

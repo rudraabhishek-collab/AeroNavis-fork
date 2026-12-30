@@ -69,9 +69,9 @@ class PrivacyAudit {
                     requests.add(req.url.toString() + req.headers + body)
                     val payload = JsonParser.parseString(body).asJsonObject
                     check(payload.keySet() == setOf("text","source_language_code","target_language_code"))
-                    check(payload["text"].asString == "Turn right")
+                    check(payload["text"].asString == "Proceed from A to B")
                     Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
-                        .body("""{"original_text":"Turn right","translated_text":"दाएँ मुड़ें"}""".toResponseBody()).build()
+                        .body("""{"original_text":"Proceed from A to B","translated_text":"A से B तक जाएँ"}""".toResponseBody()).build()
                 }.build()
                 val translator = MayuraTranslator("https://proxy.invalid", client)
                 val config = TripTranslation(VoiceNavigationCoordinator(null, translator = translator),
@@ -79,12 +79,12 @@ class PrivacyAudit {
                 val map = LocalDiagram(mapOf("A" to GroundPoint(0.0, 0.0), "B" to GroundPoint(100.0, 0.0)),
                     listOf("A" to "B"), "Synthetic")
                 val pack = PackId("fixture", "1", "synthetic")
+                val router = LocalCarRouter(map.nodes.keys, listOf(GraphEdge("A", "B", 100.0)))
                 val plan = LivePlan(pack, 1, "B", EnuOrigin(0.0,0.0,0.0), map,
-                    accepts = LocalCarRouter(map.nodes.keys, listOf(GraphEdge("A", "B", 100.0)))::accepts,
+                    accepts = router::accepts,
                     candidates = { listOf(RoadSegmentCandidate("A", 0.0, 0.0, true, true)) },
                     calculate = { ticket ->
-                        Reply(pack, RouteResult(marker, ticket.request.requestId, pack.version, RouteStatus.SUCCESS,
-                            listOf(Maneuver("Turn right", 100.0, "A", "B")), 100.0, listOf("A", "B")))
+                        Reply(pack, router.submitRequest(ticket.request))
                     }, healthy = { true }, translation = config.takeIf { voice }, release = { released.complete(Unit) })
                 var now = 0L
                 val trip = TripCoordinator(marker, plan, coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,

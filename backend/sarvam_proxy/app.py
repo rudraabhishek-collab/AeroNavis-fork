@@ -13,7 +13,7 @@ import time
 import wave
 from collections import deque
 from threading import Lock
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -85,19 +85,20 @@ async def _provider(endpoint: str, field: str, key: str, **kwargs) -> dict[str, 
     headers = {"api-subscription-key": key, "accept-encoding": "identity"}
     body = bytearray()
     try:
-        async with asyncio.timeout(SARVAM_TIMEOUT_SEC), _upstream_client() as client:
-            async with client.stream(
-                "POST", SARVAM_BASE_URL + endpoint, headers=headers, **kwargs
-            ) as resp:
-                if (
-                    resp.status_code != 200
-                    or resp.headers.get("content-encoding", "identity").lower() != "identity"
-                ):
-                    raise HTTPException(502, "Unexpected voice service response")
-                async for chunk in resp.aiter_bytes():
-                    if len(chunk) > MAX_REPLY_BYTES - len(body):
-                        raise HTTPException(502, "Voice response exceeds size limit")
-                    body.extend(chunk)
+        async with (
+            asyncio.timeout(SARVAM_TIMEOUT_SEC),
+            _upstream_client() as client,
+            client.stream("POST", SARVAM_BASE_URL + endpoint, headers=headers, **kwargs) as resp,
+        ):
+            if (
+                resp.status_code != 200
+                or resp.headers.get("content-encoding", "identity").lower() != "identity"
+            ):
+                raise HTTPException(502, "Unexpected voice service response")
+            async for chunk in resp.aiter_bytes():
+                if len(chunk) > MAX_REPLY_BYTES - len(body):
+                    raise HTTPException(502, "Voice response exceeds size limit")
+                body.extend(chunk)
     except (TimeoutError, httpx.TimeoutException):
         raise HTTPException(504, "Voice service timed out") from None
     except httpx.HTTPError:
@@ -124,6 +125,13 @@ def _response(body: bytearray, field: str) -> dict[str, Any]:
                 frames = clip.readframes(count)
                 if not 0 < count <= 30 * WAV_RATE_HZ or len(frames) != 2 * count or not any(frames):
                     raise ValueError
+            # Android PcmClip requires a 44-byte PCM header. Strip optional
+            # provider metadata without resampling or changing the waveform.
+            normalized = io.BytesIO()
+            with wave.open(normalized, "wb") as out:
+                out.setparams((1, 2, WAV_RATE_HZ, 0, "NONE", ""))
+                out.writeframes(frames)
+            data["audios"] = [base64.b64encode(normalized.getvalue()).decode("ascii")]
         elif not isinstance(value, str) or not value.strip() or len(value) > 4096:
             raise ValueError
         return data
@@ -168,7 +176,7 @@ async def list_languages() -> dict[str, Any]:
 
 @app.post("/api/v1/voice/transcribe")
 async def transcribe_audio(
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File()],
     language_code: str = Form("en-IN"),
 ) -> dict[str, Any]:
     api_key = _get_api_key()
