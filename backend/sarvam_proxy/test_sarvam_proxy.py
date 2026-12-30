@@ -9,6 +9,7 @@ from backend.sarvam_proxy.languages import SUPPORTED_LANGUAGES
 class SarvamProxyUnitTests(unittest.TestCase):
     def test_missing_provider_key(self):
         from unittest.mock import patch
+
         from backend.sarvam_proxy import app
         with patch.dict(os.environ, {"SARVAM_API_KEY": ""}), self.assertRaises(app.HTTPException) as error:
             app._get_api_key()

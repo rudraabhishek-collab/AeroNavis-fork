@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -93,7 +93,7 @@ def _validate_consent(manifest: dict[str, Any]) -> None:
         until = datetime.fromisoformat(expiry.removesuffix("Z") + "+00:00" if expiry.endswith("Z") else expiry)
     except ValueError:
         raise ConsentError("Invalid consent expiry") from None
-    if until.tzinfo is None or until <= datetime.now(timezone.utc):
+    if until.tzinfo is None or until <= datetime.now(UTC):
         raise ConsentError("Expired consent or missing time zone")
 
 

@@ -34,7 +34,7 @@ class OfflineCarRouter:
         self.roundabout_nodes: set[str] = set(roundabout_nodes or [])
 
     @classmethod
-    def from_snapshot_json(cls, payload: str) -> "OfflineCarRouter":
+    def from_snapshot_json(cls, payload: str) -> OfflineCarRouter:
         data = json.loads(payload)
         return cls(
             directed_edges=[tuple(e) for e in data["directed_edges"]],

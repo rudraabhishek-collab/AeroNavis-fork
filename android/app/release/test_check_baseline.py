@@ -3,7 +3,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from android.app.release.check_baseline import PACKAGE, PERMISSIONS, verify_apk, verify_manifest
+from android.app.release.check_baseline import (
+    PACKAGE,
+    PERMISSIONS,
+    verify_apk,
+    verify_manifest,
+)
 
 
 def compiled_manifest():

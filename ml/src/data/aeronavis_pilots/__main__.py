@@ -22,7 +22,7 @@ def main() -> int:
 
     failed = False
     for index, drive in enumerate(report["drives"], 1):
-        print(json.dumps(dict(archive=index, status=drive["status"], streams=drive["streams"])))
+        print(json.dumps({"archive": index, "status": drive["status"], "streams": drive["streams"]}))
         failed |= drive["status"] != "CHECK_REFERENCE_AND_MOUNT"
     return int(failed)
 

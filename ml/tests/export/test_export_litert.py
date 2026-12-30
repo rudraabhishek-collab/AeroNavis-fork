@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from ml.scripts.export.compatibility import (  # noqa: E402
+from ml.scripts.export.compatibility import (
     EXPECTED_CHANNELS,
     EXPECTED_OUTPUT_NAMES,
     CompatibilityError,
@@ -30,7 +30,7 @@ from ml.scripts.export.compatibility import (  # noqa: E402
     validate_model_outputs,
     validate_operators,
 )
-from ml.scripts.export.export_litert import build_frozen_checkpoint, run_export  # noqa: E402
+from ml.scripts.export.export_litert import build_frozen_checkpoint, run_export
 
 EXPORT_CONFIG_PATH = REPO_ROOT / "ml" / "configs" / "export_litert_v1.json"
 MODEL_CONFIG_PATH = REPO_ROOT / "ml" / "configs" / "tcn_speed_change_v1.json"

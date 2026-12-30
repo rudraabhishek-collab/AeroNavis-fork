@@ -1,9 +1,9 @@
 """Redacted review of source declarations and the desktop control inventory."""
-from pathlib import Path
 import csv
 import re
 import subprocess
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ANDROID = HERE.parents[2] / "android"
@@ -77,7 +77,7 @@ def declarations():
         if application.get(ns + key) != expected:
             raise ValueError(f"Review backup setting {key}")
     rules = ET.parse(app / "main/res/xml/data_extraction_rules.xml")
-    domains = set("root file database sharedpref external device_root device_file device_database device_sharedpref".split())
+    domains = {"root", "file", "database", "sharedpref", "external", "device_root", "device_file", "device_database", "device_sharedpref"}
     for section in ("cloud-backup", "device-transfer"):
         covered = {x.get("domain") for x in rules.findall(section + "/exclude") if x.get("path") == "."}
         if domains - covered:
@@ -87,7 +87,7 @@ def declarations():
         xml = ET.parse(app / variant / "AndroidManifest.xml")
         permissions = {e.get(ns + "name") for e in xml.findall("uses-permission")}
         print(variant, "declares INTERNET", "android.permission.INTERNET" in permissions)
-    pattern = re.compile(r"android\.util\.Log|\bLog\.[vdiwe]\(|printStackTrace\(|\bprintln\(|crashlytics|sentry|bugsnag", re.I)
+    pattern = re.compile(r"android\.util\.Log|\bLog\.[vdiwe]\(|printStackTrace\(|\bprintln\(|crashlytics|sentry|bugsnag", re.IGNORECASE)
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ANDROID).decode("utf-8")
     files = [ANDROID / p for p in map(Path, tracked.split("\0")) if
              (p.name == "build.gradle.kts" or

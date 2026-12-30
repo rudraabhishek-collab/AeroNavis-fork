@@ -13,7 +13,7 @@ import time
 import wave
 from collections import deque
 from threading import Lock
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -85,19 +85,20 @@ async def _provider(endpoint: str, field: str, key: str, **kwargs) -> dict[str, 
     headers = {"api-subscription-key": key, "accept-encoding": "identity"}
     body = bytearray()
     try:
-        async with asyncio.timeout(SARVAM_TIMEOUT_SEC), _upstream_client() as client:
-            async with client.stream(
-                "POST", SARVAM_BASE_URL + endpoint, headers=headers, **kwargs
-            ) as resp:
-                if (
-                    resp.status_code != 200
-                    or resp.headers.get("content-encoding", "identity").lower() != "identity"
-                ):
-                    raise HTTPException(502, "Unexpected voice service response")
-                async for chunk in resp.aiter_bytes():
-                    if len(chunk) > MAX_REPLY_BYTES - len(body):
-                        raise HTTPException(502, "Voice response exceeds size limit")
-                    body.extend(chunk)
+        async with (
+            asyncio.timeout(SARVAM_TIMEOUT_SEC),
+            _upstream_client() as client,
+            client.stream("POST", SARVAM_BASE_URL + endpoint, headers=headers, **kwargs) as resp,
+        ):
+            if (
+                resp.status_code != 200
+                or resp.headers.get("content-encoding", "identity").lower() != "identity"
+            ):
+                raise HTTPException(502, "Unexpected voice service response")
+            async for chunk in resp.aiter_bytes():
+                if len(chunk) > MAX_REPLY_BYTES - len(body):
+                    raise HTTPException(502, "Voice response exceeds size limit")
+                body.extend(chunk)
     except (TimeoutError, httpx.TimeoutException):
         raise HTTPException(504, "Voice service timed out") from None
     except httpx.HTTPError:
@@ -175,7 +176,7 @@ async def list_languages() -> dict[str, Any]:
 
 @app.post("/api/v1/voice/transcribe")
 async def transcribe_audio(
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File()],
     language_code: str = Form("en-IN"),
 ) -> dict[str, Any]:
     api_key = _get_api_key()

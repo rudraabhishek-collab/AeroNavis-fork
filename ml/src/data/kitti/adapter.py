@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Sequence
 
 import numpy as np
 
@@ -64,7 +64,7 @@ def _parse_kitti_timestamp(raw: str) -> float:
         text = f"{head}.{frac[:6].ljust(6, '0')}"
     try:
         # A fixed epoch keeps differences independent of host timezone and DST.
-        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=timezone.utc).timestamp()
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=UTC).timestamp()
     except ValueError as exc:
         raise KittiValidationError("Malformed KITTI timestamp") from exc
 

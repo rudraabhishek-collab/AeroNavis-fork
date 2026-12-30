@@ -16,7 +16,7 @@ from . import app as proxy
 from .languages import SUPPORTED_LANGUAGES
 from .verify_matrix import FORMATS, ProbeFailure, decode_wav, encode, probe, transcribe
 
-CODES = "en-IN hi-IN bn-IN gu-IN kn-IN ml-IN mr-IN od-IN pa-IN ta-IN te-IN".split()
+CODES = ["en-IN", "hi-IN", "bn-IN", "gu-IN", "kn-IN", "ml-IN", "mr-IN", "od-IN", "pa-IN", "ta-IN", "te-IN"]
 
 
 def fixture_wav(rate=16000, silent=False):
@@ -141,7 +141,7 @@ class MatrixTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(
                 proxy,
                 "_upstream_client",
-                lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                lambda handler=handler: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
             ):
                 reply = await self.client.post(url, json=payload)
                 self.assertEqual(reply.status_code, expected)

@@ -26,7 +26,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "ml" / "scripts" / "car-experiments"))
 
-from ml.scripts.export.compatibility import (  # noqa: E402
+from run_ledger import verify_no_holdout_leakage
+
+from ml.scripts.export.compatibility import (
     EXPECTED_CHANNELS,
     EXPECTED_OUTPUT_NAMES,
     PREPROCESSING_VERSION,
@@ -41,8 +43,7 @@ from ml.scripts.export.compatibility import (  # noqa: E402
     quantize_int8,
     validate_compatibility_manifest,
 )
-from ml.src.models.tcn.causal_tcn import CausalSpeedChangeTCN  # noqa: E402
-from run_ledger import verify_no_holdout_leakage  # noqa: E402
+from ml.src.models.tcn.causal_tcn import CausalSpeedChangeTCN
 
 GRAVITY_MPS2 = 9.80665
 SEQ_LEN = 200

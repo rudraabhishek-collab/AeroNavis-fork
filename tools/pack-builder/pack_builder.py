@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing-evaluation"))
-from evaluate_routing import OfflineCarRouter  # noqa: E402
+from evaluate_routing import OfflineCarRouter
 
 SCHEMA_VERSION = "1.0.0"
 
@@ -154,7 +154,7 @@ def verify_pack(
         raise IncompatiblePackError(f"Incompatible graph_format: {manifest.get('graph_format')}")
 
     assets = manifest.get("assets", {})
-    for asset_key, expected_rel in REQUIRED_ASSETS.items():
+    for asset_key in REQUIRED_ASSETS:
         if asset_key not in assets:
             raise MissingAssetError(f"Missing asset entry in manifest: {asset_key}")
         entry = assets[asset_key]

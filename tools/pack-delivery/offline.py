@@ -19,7 +19,7 @@ except PermissionError:
     pass
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pack-builder"))
-from pack_builder import TestHmacSigner, smoke_test_offline_pack, verify_pack  # noqa: E402
+from pack_builder import TestHmacSigner, smoke_test_offline_pack, verify_pack
 
 installed = Path(sys.argv[1])
 manifest = verify_pack(installed, TestHmacSigner("old", b"fixture-old"))

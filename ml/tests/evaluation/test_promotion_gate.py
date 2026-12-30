@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
 from dataclasses import replace
+from unittest.mock import patch
 
 from ml.src.evaluation.promotion.promotion_gate import (
     PromotionDecision,

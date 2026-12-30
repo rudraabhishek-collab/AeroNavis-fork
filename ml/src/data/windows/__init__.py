@@ -1,5 +1,5 @@
 """Mounted IMU training examples and frozen preprocessing metadata."""
 
-from .sequences import Mount, generate, fit_normalization, normalize
+from .sequences import Mount, fit_normalization, generate, normalize
 
-__all__ = ["Mount", "generate", "fit_normalization", "normalize"]
+__all__ = ["Mount", "fit_normalization", "generate", "normalize"]

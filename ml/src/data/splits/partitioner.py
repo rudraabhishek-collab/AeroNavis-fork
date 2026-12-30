@@ -91,7 +91,7 @@ def partition_drives(
     # Deterministic seeded ordering of connected components
     def comp_sort_key(comp: list[dict[str, Any]]) -> tuple[str, str]:
         lead_id = str(comp[0]["drive_id"])
-        digest = hashlib.sha256(f"{seed}:{lead_id}".encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(f"{seed}:{lead_id}".encode()).hexdigest()
         return digest, lead_id
 
     components.sort(key=comp_sort_key)

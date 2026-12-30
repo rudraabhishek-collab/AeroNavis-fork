@@ -176,9 +176,8 @@ def validate_tensor_spec(spec: dict[str, Any], role: str, expected_shape: list[i
                 errors.append(
                     f"{role}: invalid quantization zero_point {zp!r} (must be int in [-128, 127])"
                 )
-    elif dtype == "float32":
-        if spec.get("signed") is not True:
-            errors.append(f"{role}: float32 tensor must declare signed=true")
+    elif dtype == "float32" and spec.get("signed") is not True:
+        errors.append(f"{role}: float32 tensor must declare signed=true")
     return errors
 
 
@@ -190,7 +189,7 @@ def validate_operators(op_names: list[str], allowlist: set[str] | list[str]) -> 
         return ["operators: operator list is empty"]
     for op in op_names:
         upper = op.upper()
-        if upper.startswith("FLEX") or "SELECT_TF_OPS" in upper or upper.startswith("CUSTOM"):
+        if upper.startswith(("FLEX", "CUSTOM")) or "SELECT_TF_OPS" in upper:
             errors.append(f"operators: unsupported delegate/custom operator {op!r}")
         elif op not in allowed:
             errors.append(f"operators: operator {op!r} is not in CPU builtin allowlist")
@@ -319,7 +318,7 @@ def validate_compatibility_manifest(
     else:
         for op in op_names:
             upper = op.upper()
-            if upper.startswith("FLEX") or "SELECT_TF_OPS" in upper or upper.startswith("CUSTOM"):
+            if upper.startswith(("FLEX", "CUSTOM")) or "SELECT_TF_OPS" in upper:
                 errors.append(f"operators: unsupported delegate/custom operator {op!r}")
 
     # Artifact digest & size check

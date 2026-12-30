@@ -235,14 +235,14 @@ def fit_normalization(windows):
                 sums[c] += diff * (x - mean[c])
     if not count or any(s <= 0 for s in sums):
         raise ValueError("Need training data with variation in all six channels")
-    data = dict(
-        schema_version=VERSION,
-        preprocessing_version=VERSION,
-        channels=CHANNELS.copy(),
-        mean=mean,
-        std=[math.sqrt(s / count) for s in sums],
-        manifest_sha256=digest,
-    )
+    data = {
+        "schema_version": VERSION,
+        "preprocessing_version": VERSION,
+        "channels": CHANNELS.copy(),
+        "mean": mean,
+        "std": [math.sqrt(s / count) for s in sums],
+        "manifest_sha256": digest,
+    }
     return dict(data, norm_stats_sha256=_digest(data))
 
 

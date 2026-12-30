@@ -1,11 +1,15 @@
 """Validate a private, licensed collection before partitioning. No raw data is copied."""
 
+import itertools
 from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
 from statistics import median
 
-from ml.src.data.aeronavis_pilots import PilotValidationError, validate_pilot_imu_timestamps_ns
+from ml.src.data.aeronavis_pilots import (
+    PilotValidationError,
+    validate_pilot_imu_timestamps_ns,
+)
 
 from .reader import read_trip_archive
 
@@ -36,11 +40,11 @@ def screen(directories: list[Path], *, source: str, version: str, license_refere
                 epochs[row["boot_epoch"]].append(row["measurement_time_ns"])
             for epoch in sorted(archive.manifest["boot_epochs"]):
                 times = epochs[epoch]
-                gaps = [b-a for a, b in zip(times, times[1:])]
+                gaps = [b-a for a, b in itertools.pairwise(times)]
                 interval = median(gaps) if gaps else 0
-                rate = dict(stream=name, samples=len(times),
-                            median_hz=1e9/interval if interval > 0 else None,
-                            max_gap_ns=max(gaps, default=None))
+                rate = {"stream": name, "samples": len(times),
+                            "median_hz": 1e9/interval if interval > 0 else None,
+                            "max_gap_ns": max(gaps, default=None)}
                 if pilot_100hz:
                     try:
                         rate["mean_hz"] = validate_pilot_imu_timestamps_ns(times)
@@ -51,8 +55,8 @@ def screen(directories: list[Path], *, source: str, version: str, license_refere
                     rate["cadence_ok"] = (len(times) >= 200 and min(gaps) > 0
                                           and interval <= 10_000_000 and max(gaps) <= 25_000_000)
                 rates.append(rate)
-        drives.append(dict(content_hash=identity, streams=rates,
-                           manifest_sha256=sha256((directory / "manifest.json").read_bytes()).hexdigest(),
-                           status="CHECK_REFERENCE_AND_MOUNT" if all(r["cadence_ok"] for r in rates)
-                           else "REJECT_TIMING"))
-    return dict(source=source, version=version, license_reference=license_reference, drives=drives)
+        drives.append({"content_hash": identity, "streams": rates,
+                           "manifest_sha256": sha256((directory / "manifest.json").read_bytes()).hexdigest(),
+                           "status": "CHECK_REFERENCE_AND_MOUNT" if all(r["cadence_ok"] for r in rates)
+                           else "REJECT_TIMING"})
+    return {"source": source, "version": version, "license_reference": license_reference, "drives": drives}

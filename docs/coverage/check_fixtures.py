@@ -1,5 +1,6 @@
 """Review issue #3 synthetic data with Python's standard library."""
 import heapq
+import itertools
 import json
 from pathlib import Path
 
@@ -11,7 +12,7 @@ region = json.loads((HERE / "pilot.geojson").read_text())
 cases = json.loads((HERE / "cases.json").read_text())
 assert region["type"] == "Feature" and region["geometry"]["type"] == "Polygon"
 ring, = region["geometry"]["coordinates"]
-sides = list(zip(ring, ring[1:]))
+sides = list(itertools.pairwise(ring))
 xs, ys = zip(*ring)
 assert region["id"] == cases["region"]
 assert all(-180 <= x <= 180 and -90 <= y <= 90 for x, y in ring)
@@ -24,9 +25,12 @@ def covered(point):
     x, y = point
     inside = False
     for (a, b), (c, d) in sides:
-        if min(a, c) <= x <= max(a, c) and min(b, d) <= y <= max(b, d):
-            if abs((x-a)*(d-b) - (y-b)*(c-a)) < 1e-12:
-                return True
+        if (
+            min(a, c) <= x <= max(a, c)
+            and min(b, d) <= y <= max(b, d)
+            and abs((x-a)*(d-b) - (y-b)*(c-a)) < 1e-12
+        ):
+            return True
         if (b > y) != (d > y) and x < a + (y-b)*(c-a)/(d-b):
             inside = not inside
     return inside

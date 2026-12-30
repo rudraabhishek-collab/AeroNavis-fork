@@ -38,14 +38,14 @@ def audit_segment(segment: dict) -> tuple[bool, str]:
 def interval_totals(run: dict) -> tuple[float, float]:
     """Count only independent fixes. Missing time within the run is unscored."""
     if not isinstance(run, dict) or not isinstance(run.get("intervals"), list):
-        raise ValueError("invalid run")
+        raise TypeError("invalid run")
     duration = run.get("duration_ms")
     if type(duration) is not int or duration <= 0:
         raise ValueError("invalid duration")
     previous_end = scored = 0
     for segment in run["intervals"]:
         if not isinstance(segment, dict):
-            raise ValueError("invalid interval")
+            raise TypeError("invalid interval")
         start, end = segment.get("start_ms"), segment.get("end_ms")
         if (
             type(start) is not int
@@ -128,7 +128,7 @@ def audit_ledger(
         if intervals is not None:
             try:
                 expected = interval_totals(intervals[row["Trip ID"]])
-            except (KeyError, ValueError, OverflowError):
+            except (KeyError, TypeError, ValueError, OverflowError):
                 errors.append(f"Row {number}: missing or invalid reference intervals")
                 continue
             if (scored, gap) != expected:
